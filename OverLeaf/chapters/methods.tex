@@ -1,72 +1,526 @@
-%% Chapter 3 -- Materials and methods: outline only (titles), to be written.
+%% =====================================================================
+%% Chapter 3 -- Materials and methods (first version, for review)
+%% Every number and setting below comes from the stored runs and the code;
+%% see cxr_gui/thesis/PROJECT_DOSSIER.md for the source of each.
+%% =====================================================================
 \chapter{Materials and methods}
 \label{ch:methods}
 
+This chapter describes what was built and how the experiments were set up. It covers the
+dataset and how its splits are used, the review application, the server that runs and
+retrains the model, the oracle reviewer that produces the corrections, the training
+procedure, the adoption gate, and the step that turns findings into a narrative report.
+The results are given in Chapter~\ref{ch:results}.
 
 \section{Methodology overview}
-% TODO: write this section.
+\label{sec:method-overview}
+
+The system has three parts. A desktop review application shows the model's findings on
+the image and lets a reviewer correct them. A server runs the model, stores corrections,
+trains new versions of the adapter and decides whether a new version may replace the
+current one. A set of evaluation scripts scores the models and compares them.
+Figure~\ref{fig:pipeline} shows how the official split of the dataset is used by each
+part.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig_pipeline.png}
+  \caption{Overview of the system and the experimental pipeline. Test studies (604) are
+           used only by the benchmark and the adoption gate, validation studies (308)
+           only to derive corrections, and training studies with boxes (2,096) only as
+           replay examples. Every retrained version is scored by the gate before it
+           could be served. The report check is drawn separately because it is
+           exploratory and non-clinical.}
+  \label{fig:pipeline}
+\end{figure}
+
+The experiments follow the same order as the figure. First, CURE and MAIRA-2 are scored
+on the held-out test studies (Section~\ref{sec:baseline}). Second, CURE is run on the
+validation studies and the oracle reviewer turns its mistakes into corrections
+(Section~\ref{sec:oracle}). Third, new versions of the CURE adapter are trained from those
+corrections (Section~\ref{sec:training}) and each one is tested by the adoption gate on the
+same test studies (Section~\ref{sec:gate}).
 
 \section{Dataset}
-% TODO: write this section.
+\label{sec:dataset}
+
 \subsection{PadChest-GR splits and studies with ground-truth boxes}
-% TODO: write this section.
-\subsection{Split leakage in the preliminary benchmark}\label{sec:leakage}
-% TODO: write this section.
+\label{sec:splits}
+
+All experiments use PadChest-GR (Section~\ref{sec:bg-padchest}) with its official split,
+taken from the \texttt{split} column of the dataset's master table. Only studies that have
+at least one ground-truth box can be used to score box predictions, so every evaluation
+set in this thesis is restricted to those studies. Table~\ref{tab:splits} shows the size
+of each split and how it is used.
+
+\begin{table}[t]
+  \centering
+  \small
+  \begin{tabular}{lrrrp{0.36\textwidth}}
+    \toprule
+    \textbf{Split} & \textbf{Studies} & \textbf{With boxes} & \textbf{GT boxes} & \textbf{Use in this thesis} \\
+    \midrule
+    Train      & 3,185 & 2,096 & 5,404 & replay examples during training \\
+    Validation &   455 &   308 &   808 & source of the oracle corrections \\
+    Test       &   915 &   604 & 1,521 & evaluation only (benchmark and gate) \\
+    \midrule
+    Total      & 4,555 & 3,008 & 7,733 & \\
+    \bottomrule
+  \end{tabular}
+  \caption{PadChest-GR studies by official split. ``With boxes'' counts studies with at
+           least one ground-truth box.}
+  \label{tab:splits}
+\end{table}
+
+The evaluation set is fixed in advance. It contains all 604 test studies with
+ground-truth boxes, listed once (with a fixed random seed of 42 for their order) and then
+reused without change by the benchmark, by every run of the adoption gate and by the final
+comparison. Every number in Chapter~\ref{ch:results} is therefore computed on the same
+studies.
+
+\subsection{Split leakage in the preliminary benchmark}
+\label{sec:leakage}
+
+The first benchmark built for this project drew 200 studies from PadChest-GR without
+using the official split. Afterwards it turned out that 129 of them (64\%) belonged to the
+training split, on which both models had been trained. Re-scoring that same run split by
+split gives Table~\ref{tab:leakage}.
+
+\begin{table}[t]
+  \centering
+  \small
+  \begin{tabular}{lccc}
+    \toprule
+    \textbf{Subset of the 200 studies} & \textbf{$n$ (CURE / MAIRA-2)} & \textbf{CURE} & \textbf{MAIRA-2} \\
+    \midrule
+    All 200                     & 200 / 199 & 0.341 & 0.245 \\
+    Training split (seen)       & 129 / 129 & 0.422 & 0.218 \\
+    Validation split            &  29 / 29  & 0.180 & 0.299 \\
+    Test split (held out)       &  42 / 41  & 0.181 & 0.296 \\
+    \bottomrule
+  \end{tabular}
+  \caption{The preliminary benchmark re-scored by official split (F1 at IoU $\ge$ 0.5,
+           micro-averaged). MAIRA-2 failed on one study, hence 199.}
+  \label{tab:leakage}
+\end{table}
+
+On the full sample CURE looked clearly better than MAIRA-2. The advantage came entirely
+from the training studies: on the validation and test studies the ranking is reversed. The
+two models also react very differently to the change. CURE drops from 0.422 on training
+studies to about 0.18 on unseen studies, while MAIRA-2 stays between 0.22 and 0.30. Two
+decisions follow from this. Only the test split is used to compare models, and the
+validation split, on which CURE behaves almost exactly as on the test split, is used as the
+source of corrections. The test results on 42 studies were only a warning; the full
+comparison on all 604 held-out studies is given in Section~\ref{sec:baseline}.
+
 \subsection{Image preprocessing}
-% TODO: write this section.
+\label{sec:preprocessing}
 
-\section{The review application}\label{sec:app}
-% TODO: write this section.
+Each image is read with OpenCV. Images stored with 16 bits per pixel are rescaled to 8 bits
+with min-max normalisation and converted to three-channel RGB. From there the two models
+are given their own preprocessing:
+
+\begin{itemize}
+  \item \textbf{CURE.} The image is processed as in CURE's published pipeline: contrast-limited
+        adaptive histogram equalisation (CLAHE, clip limit 3.0, 8$\times$8 tiles) followed
+        by resizing to 448$\times$448 pixels with bicubic interpolation. The prompt is
+        \emph{``Generate a grounded report.''} The report is generated with greedy decoding
+        and a limit of 512 new tokens.
+  \item \textbf{MAIRA-2.} The same 8-bit RGB image is passed to MAIRA-2's own processor in
+        grounded mode, with only the current frontal image (no lateral view, prior study or
+        indication), and a limit of 450 new tokens. The boxes it returns are converted back
+        to the original image size by the processor.
+\end{itemize}
+
+Boxes from both models are scored in the pixel coordinates of the original image, so that
+the different input sizes of the two models do not affect the comparison.
+
+\section{The review application}
+\label{sec:app}
+
 \subsection{Design goals and the four-step workflow}
-% TODO: write this section.
+\label{sec:app-design}
+
+The review application is a desktop program written in Python with the PySide6 interface
+library. It was built with three goals: to show the model's findings in a way that can be
+checked against the image, to let a reviewer correct them quickly, and to store every
+correction in a form that can be used for training without further work. The application
+guides the reviewer through four steps, shown in Figures~\ref{fig:app-case}
+to~\ref{fig:app-report}: \emph{Case}, \emph{Findings}, \emph{Correction} and \emph{Report}.
+
+The screenshots in this section were rendered from the real application. The image is a
+public, de-identified test study from PadChest-GR shown under a neutral file name, the
+findings are the stored output of CURE version~v3 for that study, and the case list is
+empty because a temporary case store was used.
+
 \subsection{Step 1 --- Case selection}
-% TODO: write this section.
+\label{sec:app-step1}
+
+In the first step the reviewer drags a chest X-ray into the window or chooses one from the
+list of earlier cases (Figure~\ref{fig:app-case}). PNG, JPEG, TIFF and DICOM files are
+accepted. Opening an earlier case reloads its findings and corrections without running the
+model again. The analysis starts when the reviewer presses \emph{Run analysis}. On the first
+run of a session the model weights must be loaded, which takes some seconds, so an animation
+is shown over the image while the model is working.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig_app_case.png}
+  \caption{Step 1 (Case): a held-out PadChest-GR test study loaded and ready to analyse.}
+  \label{fig:app-case}
+\end{figure}
+
 \subsection{Step 2 --- Model findings and localisation}
-% TODO: write this section.
+\label{sec:app-step2}
+
+The second step shows the result (Figure~\ref{fig:app-detection}). Each finding with a box is
+drawn on the image in its own colour, with its name attached, and is also listed next to the
+image. Below the list, a keyword report gives every finding with its box in pixel
+coordinates, including findings the model named without a box, which are marked as not
+localised. The raw text produced by the model can be opened as well. The reviewer can accept
+the result as it is or continue to the correction step.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig_app_detection.png}
+  \caption{Step 2 (Findings): CURE's grounded findings drawn on the image, with the list of
+           findings and the keyword report. The findings are the stored output of CURE~v3
+           for this test study, shown through the same code path as a live detection.}
+  \label{fig:app-detection}
+\end{figure}
+
 \subsection{Step 3 --- Correction tools}
-% TODO: write this section.
+\label{sec:app-step3}
+
+The third step is where corrections are made (Figure~\ref{fig:app-correction}). The reviewer
+can select a box and drag or resize it, rename a finding, add a new box for a missed
+finding, duplicate a box, or delete a finding that is not there. The selected finding can
+also be edited through a form with its label, category and coordinates. A free-text note can
+be saved with the case to record the reason for a change. When the reviewer presses
+\emph{Save corrections}, the case is written to the case store on the workstation.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig_app_correction.png}
+  \caption{Step 3 (Correction): box editing tools (select, add, pan, duplicate, delete), the
+           list of findings and the editor for the selected finding. Nothing is edited in
+           this capture.}
+  \label{fig:app-correction}
+\end{figure}
+
 \subsection{Step 4 --- Narrative report}
-% TODO: write this section.
+\label{sec:app-step4}
+
+The fourth step turns the findings into a report (Figure~\ref{fig:app-report}). The reviewer
+can produce a plain keyword list without using any language model, or generate a narrative
+draft with a general-purpose language model in one of three styles: a structured radiology
+report, plain language for a patient, or an annotated version for teaching. The draft can be
+copied or saved as a text file. How the draft is generated and what is sent to the language
+model is described in Section~\ref{sec:narrative}.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig_app_report.png}
+  \caption{Step 4 (Report): a narrative draft generated from the included findings, with the
+           notice of exactly what is sent to the language model. The report text is the one
+           generated for this study by the automated report check
+           (Section~\ref{sec:report-check}).}
+  \label{fig:app-report}
+\end{figure}
+
 \subsection{Correction capture and export format}
-% TODO: write this section.
+\label{sec:export}
+
+Every case is stored as one file in JSON format together with a small preview image. The
+file contains the image size, the model's original output, the current list of findings
+with their boxes, and the reviewer's note. Two details of this format matter for training.
+
+First, deleted findings are not simply dropped. They are moved to a separate list of removed
+findings. A deletion means that the model saw something that is not there, which is one of
+the most useful corrections, and it would otherwise leave no trace in the stored case.
+
+Second, the normalised coordinates of each box are always recalculated from its pixel
+coordinates when the case is saved. An earlier version copied them from the model output,
+which meant that a box the reviewer had moved kept the model's coordinates in the field used
+for training, so the correction would have taught the model its original mistake.
+
+An export script turns the stored cases into a training file in JSON Lines format, with one
+record per reviewed case. Each record contains an identifier, the image path and size, the
+prompt, and the \emph{target}: the report that CURE should have produced, written in CURE's
+own output format (Section~\ref{sec:bg-boxes-in-text}). The script also prints a summary of
+the types of correction made: boxes moved, findings renamed, added and removed, and
+repeated findings. The oracle reviewer (Section~\ref{sec:oracle}) writes exactly the same
+format, so real and simulated corrections enter the training pipeline in the same way.
+
 \subsection{What leaves the workstation: the privacy boundary}
-% TODO: write this section.
+\label{sec:privacy}
+
+Detection runs either on the workstation or on a server under the user's control, so the
+image does not leave that environment for detection. The only step that contacts an external
+service is the optional narrative report. For that step the application sends only the list
+of findings: each finding's name, its box in pixel coordinates, a description of its position
+(zone and side) computed locally from the box, whether the finding came from the model or was
+corrected or added by the reviewer, and the size of the image. The image itself, the file name
+and the case identifier are never sent. A notice in the report step states this to the user
+(Figure~\ref{fig:app-report}). The key for the language model service is stored in the
+operating system's keychain and never in the project files.
+
 \subsection{Running the model locally or on the server}
-% TODO: write this section.
+\label{sec:app-engines}
 
-\section{Serving and training server}\label{sec:server}
-% TODO: write this section.
+The interface never loads the model itself. Inference runs in a separate process, either a
+local worker started by the application or the server described in Section~\ref{sec:server}.
+This separation is necessary because the two parts need different software: the interface
+needs only PySide6, while CURE requires specific versions of the model libraries
+(transformers~4.55.4 and peft~0.17.1, the versions the adapter was saved with). Both back
+ends return the result in the same format, a JSON object with the image size, the raw report
+text, the box format and a list of findings with their boxes in normalised and pixel
+coordinates. The interface therefore does not need to know where the model ran.
+
+\section{Serving and training server}
+\label{sec:server}
+
 \subsection{Inference service and payload contract}
-% TODO: write this section.
+\label{sec:server-inference}
+
+The server is a web service written with FastAPI. Its detection endpoint receives an image and
+returns the same result object as the local worker, so the review application can switch
+between local and remote inference by changing only the address of the back end. The model is
+loaded once and kept in memory between requests. Access is protected by a shared token sent
+with every request. Besides detection, the server provides endpoints to upload corrections, to
+view how many corrections are waiting, to start a training run, to run the adoption gate, to
+list adapter versions and to promote a version. Training and evaluation run as background
+jobs, one at a time, because a single GPU is used.
+
 \subsection{Adapter versioning and promotion}
-% TODO: write this section.
+\label{sec:versioning}
 
-\section{The oracle reviewer}\label{sec:oracle}
-% TODO: write this section.
+The server keeps a registry of adapter versions. Version~v1 is the published CURE adapter.
+Every training run continues an existing version and saves the result as a new version, for
+example~v2, with a record of its parent, the corrections and replay examples it was trained
+on, its training statistics and, later, the verdict of the adoption gate. There is always only
+one adapter on the base model: a new version continues training the same adapter weights
+rather than adding a second adapter on top.
+
+A version can only become the active version, the one used for detection, if it has passed
+the adoption gate. The server refuses to promote a version that has not been evaluated or that
+failed the gate, unless this is explicitly forced. Training is also refused when fewer than 100
+new corrections are waiting, since a handful of cases is not expected to move a model of this
+size; the learning curve in this thesis overrides this threshold on purpose to measure smaller
+amounts (Section~\ref{sec:training}). In the experiments the gate verdicts were recorded but no
+version was promoted, so every version was trained from~v1.
+
+\section{The oracle reviewer}
+\label{sec:oracle}
+
 \subsection{Deriving corrections from ground truth}
-% TODO: write this section.
+\label{sec:oracle-derive}
+
+Collecting enough real corrections from clinicians was not possible within this project, so the
+corrections used in the experiments are produced by an oracle reviewer. CURE~v1 is run on the
+validation studies, and for each study its output is compared with the ground truth of
+PadChest-GR. The predicted boxes are matched to the ground-truth boxes with the same greedy
+one-to-one matcher that the evaluation uses (Section~\ref{sec:bg-iou}), in pixel coordinates of
+the original image, so that what the oracle corrects and what the metric counts as a hit cannot
+disagree. A pair counts as the same finding if its IoU is at least 0.3. This threshold is lower
+than the 0.5 used for scoring because it answers a different question: whether a reviewer would
+move the predicted box or delete it and draw a new one.
+
+From the matching, four kinds of edit are derived:
+
+\begin{itemize}
+  \item a predicted box matched to a ground-truth box is \emph{moved} onto the ground-truth box;
+  \item if the name of a matched finding differs from the ground-truth wording, the name is
+        \emph{replaced} with the ground-truth sentence;
+  \item a predicted box with no match is \emph{deleted} and recorded as a removed finding;
+  \item a ground-truth box that no prediction matched is \emph{added}, with its ground-truth
+        sentence. Findings that the reference names without a box are also added if the model
+        did not already state them.
+\end{itemize}
+
+Sentences that CURE produced without a box, such as statements about normal anatomy, are kept
+unchanged. A reviewer corrects boxes rather than rewriting the prose, and an early version of
+the oracle that rebuilt the report purely from the reference removed these sentences and would
+have trained the model to stop describing normal findings.
+
+The corrected report is written in CURE's own output format, with all boxes of a finding on one
+sentence, for example \texttt{Prominent vascular hila [b1] [b2].}, and never the same sentence
+repeated once per box. Section~\ref{sec:pilot} shows why this detail mattered.
+
+The oracle sees every error, is perfectly consistent and never makes a mistake of its own. Its
+results are therefore an upper bound on what corrections of the same number could achieve, and
+throughout this thesis it is called an oracle and never described as clinical corrections.
+
 \subsection{Correction types and composition}
-% TODO: write this section.
+\label{sec:oracle-composition}
 
-\section{Continual training}\label{sec:training}
-% TODO: write this section.
+The oracle was run on all 308 validation studies with ground-truth boxes, producing one
+corrected example per study. Table~\ref{tab:oracle} shows what it changed.
+
+\begin{table}[t]
+  \centering
+  \small
+  \begin{tabular}{lr}
+    \toprule
+    \textbf{Quantity} & \textbf{Count} \\
+    \midrule
+    Validation studies corrected                      & 308 \\
+    Boxes predicted by CURE v1                        & 934 \\
+    Findings accepted as they were                    & 310 \\
+    Boxes moved onto the ground truth                 & 251 \\
+    Finding names replaced                            & 185 \\
+    Boxes deleted (no ground-truth match at IoU 0.3)  & 373 \\
+    Findings added                                    & 770 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Edits made by the oracle reviewer on the validation split.}
+  \label{tab:oracle}
+\end{table}
+
+The most striking number is the share of deletions: 373 of CURE's 934 predicted boxes, 40\%,
+had no ground-truth box with an IoU of at least 0.3. At the same time the oracle added 770
+findings that CURE had missed. The corrections therefore push the model in two directions at
+once: to stop drawing boxes where there is no finding, and to report findings it currently
+leaves out. Chapter~\ref{ch:results} shows which of the two effects dominates after training.
+
+\section{Continual training}
+\label{sec:training}
+
 \subsection{Replay construction}
-% TODO: write this section.
-\subsection{Training configuration}
-% TODO: write this section.
-\subsection{Trainer verification}
-% TODO: write this section.
+\label{sec:replay}
 
-\section{The adoption gate}\label{sec:gate}
-% TODO: write this section.
+Training only on corrections risks catastrophic forgetting (Section~\ref{sec:bg-forgetting}).
+Each correction is therefore mixed with three replay examples. Replay examples are built from
+training-split studies of PadChest-GR that have at least one ground-truth box, 2,096 in total.
+Each one is written from the ground truth in exactly the same output format as a correction, so
+the model cannot tell replay examples and corrections apart. Studies that also appear among the
+corrections are excluded, and the replay studies are chosen with a fixed random seed.
+
+Replay is drawn only from studies with boxes. An earlier version also drew studies with normal
+findings only, which the corrections and the evaluation set do not contain, and this pulled the
+model towards reporting no findings (Section~\ref{sec:pilot}). Replay is also never drawn from
+the test split; the training code refuses to run if the split information is missing, so that
+test studies cannot reach the training data by accident.
+
+\subsection{Training configuration}
+\label{sec:training-config}
+
+Table~\ref{tab:training} summarises the training setup. Each training example is built with the
+model's chat template: the user turn contains the image and the prompt, and the model turn
+contains the target report. The loss is computed only on the target report, which ends with the
+end-of-turn token; the prompt and the 256 image tokens are masked out.
+
+\begin{table}[t]
+  \centering
+  \small
+  \begin{tabular}{p{0.28\textwidth}p{0.62\textwidth}}
+    \toprule
+    \textbf{Setting} & \textbf{Value} \\
+    \midrule
+    Base model and starting adapter & MedGemma 4B with the published CURE adapter (version v1) \\
+    Adapter                         & LoRA, $r=16$, $\alpha=32$, dropout 0.05; embedding and output layers also trained \\
+    Trainable parameters            & 1,381,002,752, kept in 32-bit precision; forward pass in bfloat16 \\
+    Optimiser                       & AdamW, learning rate $2\times10^{-5}$, no weight decay, gradient norm clipped at 1.0 \\
+    Batch size and epochs           & batch size 1, one epoch, gradient checkpointing \\
+    Replay                          & 3 replay examples per correction (Section~\ref{sec:replay}) \\
+    Loss                            & next-token cross-entropy on the target report only \\
+    Starting point                  & every version trained from v1, on nested subsets of the corrections \\
+    Hardware                        & one NVIDIA RTX 4090 with 48\,GB; peak memory about 37\,GB \\
+    \bottomrule
+  \end{tabular}
+  \caption{Training configuration of the continual-learning runs.}
+  \label{tab:training}
+\end{table}
+
+The trainable weights are kept in 32-bit precision while the forward pass runs in bfloat16.
+With 16-bit weights, the very small updates produced by a learning rate of $2\times10^{-5}$ can
+be lost to rounding, and the run would appear to train while changing almost nothing. After
+training, the weights are converted back to bfloat16 for saving, to match the format of the
+published adapter.
+
+Three versions were trained for the learning curve, on 50, 150 and 300 corrections, which gives
+150, 450 and 900 replay examples and 200, 600 and 1,200 training steps. The subsets are nested:
+the 50 corrections are part of the 150, which are part of the 300. Every version starts from~v1
+rather than from the previous version, so that ``300 corrections'' never secretly means 150 and
+then 300. A fourth version trained on all 308 available corrections was also run and gated; it
+is not reported, because 300 and 308 corrections are nearly the same data. Its full record is
+kept with the other results (Appendix~\ref{app:provenance}).
+
+\subsection{Trainer verification}
+\label{sec:trainer-verification}
+
+A trainer that does not actually change the model would produce a version identical to v1, and
+the gate would score it as a genuine lack of improvement. Two checks guard against this. Before
+any real run, a smoke test trains on a single example and must be able to memorise it: 30 steps
+at a learning rate of $10^{-4}$ took the loss from 1.863 to $8.3\times10^{-7}$, and the adapter
+weights changed by 5.3\% relative to their starting values. In addition, every training run
+measures how much the adapter weights changed, and refuses to save a version whose weights did
+not change at all.
+
+\section{The adoption gate}
+\label{sec:gate}
+
 \subsection{Regression tolerances}
-% TODO: write this section.
+\label{sec:gate-tolerances}
+
+Each new version is run on the 604 test studies of the evaluation set and compared with v1 on
+the same studies. The decision is based on three aggregate metrics. A version fails the gate if
+its mean IoU or its F1 at IoU $\ge$ 0.5 is more than 0.005 below that of v1, or if its
+hallucination rate is more than 0.010 above that of v1. Otherwise it passes. The tolerances
+allow for small changes that are within the noise of the evaluation, while catching a version
+that is clearly worse on any of the three. The verdict is stored with the version in the
+registry, and the server uses it when a promotion is requested
+(Section~\ref{sec:versioning}).
+
 \subsection{Paired significance procedure}
-% TODO: write this section.
+\label{sec:gate-significance}
+
+Alongside the verdict, the gate tests whether the differences are real, using the paired
+bootstrap described in Section~\ref{sec:bg-bootstrap}. For every study the per-image values of
+IoU, F1 at IoU $\ge$ 0.5 and keyword F1 are computed for the new version and for v1. The studies
+are resampled with replacement 2,000 times, and for each resample the mean difference between
+the two versions is recorded. The result is a mean difference, a 95\% confidence interval and a
+two-sided $p$-value for each metric. The same procedure is used to compare each CURE version with
+MAIRA-2 (Section~\ref{sec:significance}).
+
+The pass or fail decision is made by the tolerances alone; the significance results are reported
+with it, so that a version that passes is also described by how large and how certain its
+differences are.
+
+Before the full experiment, the gate itself was checked: v1 scored through the gate reproduced
+the benchmark results exactly (Section~\ref{sec:pilot}). A gate that could not reproduce its own
+baseline would make every later verdict unreliable.
 
 \section{Narrative report generation}
-% TODO: write this section.
+\label{sec:narrative}
+
 \subsection{Prompt and privacy boundary}
-% TODO: write this section.
+\label{sec:narrative-prompt}
+
+The narrative report is written by a general-purpose language model, \texttt{gpt-5.4}, accessed
+through the OpenAI API. Its input is the list of findings described in Section~\ref{sec:privacy},
+followed by the requested style. A fixed system prompt sets the rules: use only the findings
+given, without adding diagnoses, comparisons, measurements or statements about normal structures;
+do not invent severity, chronicity or laterality, and describe position only from the box; merge
+findings that describe the same thing; treat findings corrected or added by the reviewer as more
+reliable than the model's own; and end with the line \emph{``AI-generated draft --- requires
+radiologist review.''} If the list is empty, the model must say that no findings were localised.
+
 \subsection{Automated fidelity check (exploratory, non-clinical)}
-% TODO: write this section.
+\label{sec:fidelity-check}
+
+To see whether the language model keeps to these rules, an automated check was run on 20
+held-out test studies chosen with a fixed seed, using the findings of CURE~v3 and the structured
+report style. The reports were generated with exactly the prompt and the list of findings that the
+application sends. A second call to the same model, acting as a judge, then split each report into
+statements and gave each statement one of four labels: \emph{supported} (it restates a finding in
+the input), \emph{position} (it describes where a given finding is, from its box),
+\emph{unsupported} (it states anything clinical that is not in the input), or \emph{boilerplate}
+(a section heading or the required disclaimer). Any label outside these four was counted as
+unsupported.
+
+This check is exploratory and non-clinical. Both the reports and the labels are produced by
+language models, the error rate of the judge is not measured, and the check only asks whether the
+text stays within the findings it was given, not whether any statement is clinically correct. No
+clinician read, labelled, corrected or approved the reports. The results are given in
+Section~\ref{sec:report-check}.
