@@ -72,7 +72,7 @@ shaped the final method.
 \begin{table}[t]
   \centering
   \small
-  \begin{tabular}{p{0.50\textwidth}ccc}
+  \begin{tabular}{L{0.50\textwidth}ccc}
     \toprule
     \textbf{Pilot run (20 test studies)} & \textbf{F1@0.5} & \textbf{Recall@0.5} & \textbf{Boxes} \\
     \midrule
@@ -196,7 +196,7 @@ intermediate run on 200 test studies.
 \begin{table}[t]
   \centering
   \small
-  \begin{tabular}{p{0.40\textwidth}cccc}
+  \begin{tabular}{L{0.40\textwidth}cccc}
     \toprule
     & \multicolumn{2}{c}{\textbf{F1@0.5}} & \multicolumn{2}{c}{\textbf{Hallucination@0.5}} \\
     \textbf{Benchmark} & \textbf{CURE} & \textbf{MAIRA-2} & \textbf{CURE} & \textbf{MAIRA-2} \\
@@ -369,6 +369,7 @@ favours the version. Figure~\ref{fig:paired} shows the F1 results of both compar
   \centering
   \small
   \setlength{\tabcolsep}{3.5pt}
+  \resizebox{\textwidth}{!}{%
   \begin{tabular}{lcccccc}
     \toprule
     \textbf{Version} & \textbf{$\Delta$ F1@0.5 [95\% CI]} & \textbf{$p$}
@@ -379,7 +380,7 @@ favours the version. Figure~\ref{fig:paired} shows the F1 results of both compar
     v3 (150) & $+0.031$ [$+0.008$, $+0.056$] & 0.008 & $+0.038$ [$+0.020$, $+0.057$] & 0.001   & $+0.030$ [$+0.013$, $+0.048$] & $<0.001$ \\
     v4 (300) & $+0.032$ [$+0.010$, $+0.055$] & 0.003 & $+0.037$ [$+0.019$, $+0.055$] & $<0.001$ & $+0.025$ [$+0.009$, $+0.043$] & 0.002 \\
     \bottomrule
-  \end{tabular}
+  \end{tabular}}
   \caption{Paired per-study differences from CURE v1 on the 604 test studies (2,000 bootstrap
            resamples).}
   \label{tab:sig-v1}
@@ -404,6 +405,7 @@ single comparison planned before the experiment and is not corrected.
   \centering
   \small
   \setlength{\tabcolsep}{3.5pt}
+  \resizebox{\textwidth}{!}{%
   \begin{tabular}{lcccccc}
     \toprule
     \textbf{Version} & \textbf{$\Delta$ F1@0.5 [95\% CI]} & \textbf{$p$}
@@ -415,7 +417,7 @@ single comparison planned before the experiment and is not corrected.
     v3 (150) & $+0.001$ [$-0.027$, $+0.028$] & 0.997 & $+0.021$ [$-0.001$, $+0.041$] & 0.064 & $-0.025$ [$-0.045$, $-0.005$] & 0.009 \\
     v4 (300) & $+0.001$ [$-0.025$, $+0.028$] & 0.938 & $+0.019$ [$-0.001$, $+0.041$] & 0.068 & $-0.030$ [$-0.051$, $-0.010$] & 0.006 \\
     \bottomrule
-  \end{tabular}
+  \end{tabular}}
   \caption{Paired per-study differences between each CURE version and MAIRA-2 on the 604 test
            studies (2,000 bootstrap resamples).}
   \label{tab:sig-maira}

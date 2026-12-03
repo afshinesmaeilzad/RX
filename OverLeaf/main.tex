@@ -35,6 +35,10 @@
 % TikZ is loaded by the class; libraries used by the figures:
 \usetikzlibrary{positioning,arrows.meta}
 
+% Left-aligned paragraph column for tables (avoids stretched word spacing)
+\usepackage{array}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+
 \begin{document}
 
 \maketitle
