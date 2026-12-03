@@ -1,10 +1,276 @@
-%% Appendices: outline only (titles), to be written.
+%% =====================================================================
+%% Appendices A and B (first version, for review)
+%% Paths are relative to the two project repositories; see
+%% cxr_gui/thesis/PROJECT_DOSSIER.md, Sections 6, 9 and 10.
+%% =====================================================================
+
 \chapter{Provenance of results}
 \label{app:provenance}
-% TODO: table mapping every table and figure to the stored file it comes from
-% (source: cxr_gui/thesis/PROJECT_DOSSIER.md, Section 6 and Appendix A of draft.md).
+
+Every table and figure in this thesis can be traced to a stored output of the experiments and
+to the program that produced it. This appendix lists them. Two code repositories are involved:
+the \emph{application repository} (\texttt{CXR-GroundAssist}), which contains the review
+application, all stored results and the scripts that build the thesis figures, and the
+\emph{benchmark repository} (\texttt{RX}), which contains the benchmark, the server and the
+training and analysis scripts. Paths below are relative to the root of the repository named in
+the last column. The output folder of the main experiment,
+\path{outputs/cl_oracle_run_2026-09-17/}, is abbreviated as \texttt{RUN/}.
+
+\section{Chapters 2 and 3}
+\label{app:prov-methods}
+
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \begin{tabular}{p{0.20\textwidth}p{0.42\textwidth}p{0.28\textwidth}}
+    \toprule
+    \textbf{Item} & \textbf{Stored source} & \textbf{Produced by} \\
+    \midrule
+    Figure~\ref{fig:vlm-anatomy} & conceptual diagram; facts from the cited sources
+      & drawn in the thesis source (TikZ) \\
+    Table~\ref{tab:maira-vs-cure} & cited papers; CURE adapter configuration
+      (\path{adapter_config.json} of \texttt{pamessina/medgemma-4b-it-cure})
+      & compiled by hand \\
+    Figure~\ref{fig:pipeline} & \path{thesis/figures/fig_pipeline.png}
+      & \path{thesis/scripts/build_figures.py} (application) \\
+    Table~\ref{tab:splits} & dataset files \path{master_table.csv} and
+      \path{grounded_reports_20240819.json} (not in either repository)
+      & \path{thesis/scripts/collect_numbers.py} (application) \\
+    Table~\ref{tab:leakage} & \path{outputs/compare/per_model/cure.json},
+      \path{outputs/compare/per_model/maira2.json}, re-scored by split
+      & \path{thesis/scripts/collect_numbers.py} (application) \\
+    Figures~\ref{fig:app-case}--\ref{fig:app-report} & \path{thesis/figures/fig_app_*.png};
+      stored CURE v3 output from \path{RUN/rxvar/evals/v3.json}; report text from
+      \path{outputs/report_eval/reports.jsonl}
+      & \path{thesis/scripts/app_screenshots.py} (application) \\
+    Table~\ref{tab:oracle} & \path{RUN/logs/full.log};
+      corrections in \path{RUN/exports/oracle_validation.jsonl}
+      & \path{scripts/simulate_corrections.py} (benchmark) \\
+    Table~\ref{tab:training} & \path{RUN/rxvar/registry.json} (training records of each version);
+      CURE adapter configuration
+      & \path{rxapi/training.py} (benchmark) \\
+    \bottomrule
+  \end{tabular}
+  \caption{Provenance of the figures and tables of Chapters~\ref{ch:background}
+           and~\ref{ch:methods}.}
+  \label{tab:prov-methods}
+\end{table}
+
+\section{Chapter 4}
+\label{app:prov-results}
+
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \begin{tabular}{p{0.20\textwidth}p{0.42\textwidth}p{0.28\textwidth}}
+    \toprule
+    \textbf{Item} & \textbf{Stored source} & \textbf{Produced by} \\
+    \midrule
+    Table~\ref{tab:runtimes} & \path{RUN/logs/full.log}; per-study times in
+      \path{outputs/compare_test604/per_model/*.json} and \path{RUN/rxvar/evals/*.json}
+      & benchmark and server logs \\
+    Table~\ref{tab:pilot} & \path{RUN/pilot/} (sub-folders \path{test20/}, \path{var/},
+      \path{var2/})
+      & \path{compare_models.py}, \path{rxapi/} (benchmark) \\
+    Table~\ref{tab:baseline} & \path{outputs/compare_test604/comparison_summary.csv},
+      \path{outputs/compare_test604/per_model/*.json},
+      evaluation list \path{outputs/compare_test604/image_list.json}
+      & \path{compare_models.py} (benchmark) \\
+    Table~\ref{tab:benchmark-runs} & \path{comparison_summary.csv} in
+      \path{outputs/compare/}, \path{outputs/compare_test/} and \path{outputs/compare_test604/}
+      & \path{compare_models.py} (benchmark) \\
+    Tables~\ref{tab:curve}, \ref{tab:gate} and Figure~\ref{fig:learning-curve}
+      & gate results in \path{RUN/rxvar/registry.json};
+      predictions in \path{RUN/rxvar/evals/v2.json} to \path{v4.json}
+      & \path{rxapi/evaluation.py} (benchmark); figure by
+      \path{thesis/scripts/build_figures.py} \\
+    Table~\ref{tab:repetition} & \path{outputs/compare_test604/per_model/cure.json},
+      \path{RUN/rxvar/evals/v2.json} to \path{v4.json}
+      & \path{rescore_offline.py} with the \texttt{-{}-fix dedup} rule (benchmark); post-hoc \\
+    Table~\ref{tab:sig-v1} & significance results in \path{RUN/rxvar/registry.json}
+      & \path{rxapi/evaluation.py} (benchmark) \\
+    Table~\ref{tab:sig-maira} and Figure~\ref{fig:paired} & \path{RUN/vs_maira2.json}
+      & \path{scripts/compare_versions.py} (benchmark); figure by
+      \path{thesis/scripts/build_figures.py} \\
+    Table~\ref{tab:report-check} and the examples of Section~\ref{sec:report-examples}
+      & \path{outputs/report_eval/reports.jsonl}, \path{outputs/report_eval/summary.md}
+      & \path{scripts/eval_reports.py} (application) \\
+    \bottomrule
+  \end{tabular}
+  \caption{Provenance of the figures and tables of Chapter~\ref{ch:results}.}
+  \label{tab:prov-results}
+\end{table}
+
+\section{Consistency checks and items kept outside the repositories}
+\label{app:prov-checks}
+
+All numbers quoted in the thesis are collected from the files above into a single file,
+\path{thesis/data/verified_numbers.json}, by \path{thesis/scripts/collect_numbers.py}; the
+figures are drawn from that file. Two checks protect against numbers from different runs being
+mixed. The comparison script refuses to report unless it first reproduces the published F1@0.5 of
+every model to four decimal places, and the offline re-scoring script reproduces the published
+aggregate metrics of CURE~v1 before it applies any change.
+
+The record of the version trained on all 308 corrections, which is not reported
+(Section~\ref{sec:training-config}), is kept with the others: its gate verdict is in
+\path{RUN/rxvar/registry.json} and its predictions in \path{RUN/rxvar/evals/v5.json}.
+
+Some items are not stored in either repository because of their size or licence: the
+PadChest-GR images and annotation files (about 36\,GB), the model weights, which are downloaded
+from Hugging Face (\texttt{google/medgemma-4b-it}, \texttt{pamessina/medgemma-4b-it-cure} and
+\texttt{microsoft/maira-2}), and the trained adapters. The weights of version~v3 are kept on the
+author's workstation; the weights of the other trained versions were not kept, but every version
+can be trained again from the stored corrections with the procedure in
+Appendix~\ref{app:reproduction}.
 
 \chapter{Reproduction}
 \label{app:reproduction}
-% TODO: environment, software versions and the commands that regenerate every result
-% (source: cxr_gui/thesis/PROJECT_DOSSIER.md, Section 9).
+
+This appendix gives the software environment and the commands that reproduce the experiments.
+The benchmark and the continual-learning run were produced with the benchmark repository at
+commit \texttt{ac788aa}.
+
+\section{Environment}
+\label{app:environment}
+
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \begin{tabular}{p{0.30\textwidth}p{0.60\textwidth}}
+    \toprule
+    \textbf{Component} & \textbf{Version or requirement} \\
+    \midrule
+    GPU for the experiments  & one NVIDIA RTX 4090 with 48\,GB; training needs about 37\,GB \\
+    Deep-learning framework  & PyTorch 2.11.0 with CUDA 12.8 \\
+    CURE environment         & \texttt{transformers} 4.55.4 and \texttt{peft} 0.17.1 (the versions the
+                               adapter was saved with) \\
+    MAIRA-2 environment      & \texttt{transformers} 4.51.3 \\
+    Review application       & Python 3.12 and PySide6 6.11 (no model libraries) \\
+    Server                   & FastAPI, in the CURE environment \\
+    Models                   & accepted licences on Hugging Face for MedGemma, the CURE adapter
+                               and MAIRA-2, and a stored login (\texttt{hf auth login}) \\
+    \bottomrule
+  \end{tabular}
+  \caption{Software and hardware used for the experiments.}
+  \label{tab:environment}
+\end{table}
+
+The CURE and MAIRA-2 libraries are incompatible, so each model needs its own Python environment.
+Using other versions of \texttt{transformers} or \texttt{peft} with the CURE adapter breaks the
+loading of its embedding and output layers, after which the model answers in plain prose without
+boxes. The application checks that the adapter has loaded correctly and stops with an error
+otherwise.
+
+The dataset is placed in one directory containing
+\path{grounded_reports_20240819.json}, \path{master_table.csv} and the folder of images. For the
+replay examples, all 2,096 training studies with boxes must be present; with fewer, the training
+code stops instead of silently using a smaller pool.
+
+\section{Benchmark}
+\label{app:repro-benchmark}
+
+The benchmark compares both models on the 604 test studies. The list of studies is fixed, so
+running it again reuses the same list. The commands below are run from the root of the benchmark
+repository.
+
+{\small
+\begin{verbatim}
+# both models on the 604 test studies (about 1 hour)
+DATA_DIR=/data SPLIT=test N_IMAGES=604 \
+  OUTPUT_DIR=<results>/compare_test604 ./scripts/run_vast.sh
+
+# re-run only the studies whose result is an error (MAIRA-2 truncation)
+RETRY_ERRORS=1 DATA_DIR=/data OUTPUT_DIR=<results>/compare_test604 \
+  .venv-maira2/bin/python compare_models.py run --model maira2
+.venv-cure/bin/python compare_models.py report
+\end{verbatim}
+}
+
+\section{Corrections and training}
+\label{app:repro-training}
+
+CURE is first run on the validation studies, and the oracle reviewer derives the corrections. The
+server is then started and the corrections are uploaded. Every version is trained from v1 and
+evaluated by the adoption gate. Because the learning curve uses fewer than the default threshold
+of 100 corrections, training is started with \texttt{force} set.
+
+{\small
+\begin{verbatim}
+# CURE on the validation studies (about 25 minutes)
+DATA_DIR=/data SPLIT=validation N_IMAGES=455 MODELS=cure \
+  OUTPUT_DIR=outputs/val455 ./scripts/run_vast.sh
+
+# oracle corrections (seconds, no GPU)
+python3 scripts/simulate_corrections.py \
+  --run outputs/val455/per_model/cure.json \
+  --split validation --out exports/oracle_validation.jsonl
+
+# start the server and upload the corrections
+RX_VAR=<state> OUTPUT_DIR=<results>/compare_test604 \
+  RX_AUTH_TOKEN=$T python3 serve.py --port 8077 &
+curl -H "X-Auth-Token: $T" \
+  --data-binary @exports/oracle_validation.jsonl \
+  http://127.0.0.1:8077/corrections
+
+# smoke test, then one training run and one gate per curve point
+curl -H "X-Auth-Token: $T" -H "Content-Type: application/json" \
+  -d '{"steps": 30}' http://127.0.0.1:8077/train/smoke
+curl -H "X-Auth-Token: $T" -H "Content-Type: application/json" \
+  -d '{"epochs": 1, "lr": 2e-5, "force": true,
+       "parent_version": "v1", "max_corrections": 150,
+       "seed": 0}' http://127.0.0.1:8077/train
+curl -H "X-Auth-Token: $T" -H "Content-Type: application/json" \
+  -d '{"version": "v3"}' http://127.0.0.1:8077/evaluate
+\end{verbatim}
+}
+
+The training and evaluation calls start background jobs whose progress can be followed with
+\texttt{GET /jobs/\{id\}}. The same two calls are repeated with 50 and 300 corrections for versions
+v2 and v4. The smoke test must drive the loss close to zero before any real run is started
+(Section~\ref{sec:trainer-verification}).
+
+\section{Analysis}
+\label{app:repro-analysis}
+
+The remaining analyses need no GPU. The paired comparison with MAIRA-2 and the repetition analysis
+are run from the benchmark repository, and the report check from the folder that contains the
+application repository, with the application's environment.
+
+{\small
+\begin{verbatim}
+# paired comparison of every CURE version with MAIRA-2
+python3 scripts/compare_versions.py \
+  --ref maira2=<results>/compare_test604/per_model/maira2.json \
+  --run v1=<results>/compare_test604/per_model/cure.json \
+  --run v3=<RUN>/rxvar/evals/v3.json \
+  --expect maira2=0.2379 --expect v1=0.2226 --expect v3=0.2321 \
+  --out <RUN>/vs_maira2
+
+# repetition analysis: re-score with exact repeated sentences removed
+python3 rescore_offline.py --run <RUN>/rxvar/evals/v4.json \
+  --gt /data/grounded_reports_20240819.json --fix dedup
+
+# exploratory report check (needs an OpenAI key in the application)
+python -m cxr_gui.scripts.eval_reports generate
+python -m cxr_gui.scripts.eval_reports render
+\end{verbatim}
+}
+
+\section{Thesis figures and numbers}
+\label{app:repro-thesis}
+
+The numbers and figures of the thesis are regenerated from the stored results, from the folder that
+contains both repositories:
+
+{\small
+\begin{verbatim}
+DATA_DIR=/data python cxr_gui/thesis/scripts/collect_numbers.py
+python cxr_gui/thesis/scripts/build_figures.py
+QT_QPA_PLATFORM=offscreen python -m \
+  cxr_gui.thesis.scripts.app_screenshots --case R18
+\end{verbatim}
+}
+
+The first two commands use the CURE environment and the third the application's environment. The
+complete experiment, from the benchmark to the last gate, took about six hours on the GPU described
+in Table~\ref{tab:environment}.
