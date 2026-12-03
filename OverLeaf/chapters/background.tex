@@ -1,71 +1,453 @@
-%% Chapter 2 -- Background and related work: outline only (titles), to be written.
+%% =====================================================================
+%% Chapter 2 -- Background and related work (first version, for review)
+%% Every citation below was checked against its source; facts about this
+%% project's own runs come from cxr_gui/thesis/PROJECT_DOSSIER.md.
+%% =====================================================================
 \chapter{Background and related work}
 \label{ch:background}
 
+This chapter gives the background needed for the rest of the thesis. It starts with
+how image models developed into vision-language models, then looks at how such a
+model is built and how it is adapted from a base model. After that it describes the
+two grounded report generation models compared in this work, the dataset they were
+trained on, and the evaluation methods used later in the thesis.
 
 \section{Overview}
-% TODO: write this section.
+\label{sec:bg-overview}
 
-\section{From image models to vision--language models}
-% TODO: write this section.
+The work in this thesis sits between four areas. The first is the line of models that
+went from classifying chest X-rays to writing reports about them. The second is the
+practical question of how a large model is adapted to a new task without retraining
+all of it. The third is grounded report generation, where each finding in a report is
+linked to a region of the image. The fourth is evaluation: how boxes are compared with
+ground truth, and how to decide whether a difference between two models is real.
+Sections~\ref{sec:bg-history} to~\ref{sec:bg-training} cover the models and how they
+are trained, Sections~\ref{sec:bg-grounded} and~\ref{sec:bg-datasets} cover grounded
+reporting and the data, and Sections~\ref{sec:bg-gating} and~\ref{sec:bg-evaluation}
+cover correction, update gating and evaluation.
+
+\section{From image models to vision-language models}
+\label{sec:bg-history}
+
 \subsection{Convolutional era: chest X-ray classification and detection}
-% TODO: write this section.
+\label{sec:bg-cnn}
+
+The first wave of deep learning for chest radiographs used convolutional neural
+networks (CNNs) to classify images. Progress depended on large labelled datasets.
+ChestX-ray8 provided 108,948 frontal-view images from 32,717 patients, with eight
+disease labels text-mined from the radiology reports~\cite{wang2017chestxray8}.
+CheXNet, a 121-layer convolutional network trained on the extended ChestX-ray14
+dataset of over 100,000 frontal images with 14 diseases, was reported to detect
+pneumonia at the level of radiologists~\cite{rajpurkar2017chexnet}. CheXpert added a
+large dataset with labels that explicitly record uncertainty~\cite{irvin2019chexpert}.
+
+These models answer a narrow question: which findings are present in the image. Their
+output is a list of labels and probabilities. Some can produce a heat map that shows
+which part of the image influenced the decision, but because the labels come from
+reports rather than from drawn regions, the localisation is weakly supervised. None of
+them writes a report.
+
 \subsection{Transformers and the Vision Transformer}
-% TODO: write this section.
-\subsection{Image--text pretraining and contrastive models}
-% TODO: write this section.
+\label{sec:bg-vit}
+
+The transformer architecture was introduced for language~\cite{vaswani2017attention}.
+It processes a sequence of tokens with self-attention, where every token can take
+information from every other token. The Vision Transformer (ViT) applied the same
+architecture to images by cutting an image into patches of 16$\times$16 pixels and
+treating each patch as a token~\cite{dosovitskiy2020vit}. This mattered for what came
+later. Once images and text are both sequences of tokens, the same kind of network can
+process both, and combining a vision model with a language model becomes much simpler.
+
+\subsection{Image-text pretraining and contrastive models}
+\label{sec:bg-clip}
+
+CLIP trained an image encoder and a text encoder together on 400 million image-text
+pairs collected from the internet~\cite{radford2021clip}. The training objective is
+contrastive: the embedding of an image should be close to the embedding of its own
+caption and far from the captions of other images. The result is an image encoder whose
+features already carry meaning that can be expressed in words. SigLIP replaced the
+contrastive loss with a simpler pairwise sigmoid loss~\cite{zhai2023siglip}. Encoders
+trained in this way became the visual front end of many later vision-language models,
+including the one used in this thesis (Section~\ref{sec:bg-medgemma}).
+
 \subsection{Multimodal large language models}
-% TODO: write this section.
-\subsection{Medical vision--language models and MedGemma}
-% TODO: write this section.
+\label{sec:bg-mllm}
 
-\section{Anatomy of a vision--language model}
-% TODO: write this section.
+The next step was to connect a pretrained vision encoder to a large language model so
+that the language model can ``see''. Flamingo did this and showed that the combined
+model could learn new tasks from a few examples~\cite{alayrac2022flamingo}. LLaVA used
+a simpler design in which the visual features are projected into the word embedding
+space of the language model, and trained the combined model on instruction-following
+data about images~\cite{liu2023llava}. Models of this kind take an image and a text
+prompt as input and produce text as output. This is the type of model that later made
+radiology report generation with a general architecture possible.
+
+\subsection{Medical vision-language models and MedGemma}
+\label{sec:bg-medgemma}
+
+General vision-language models are trained mostly on natural images and everyday text.
+Medical images look different and medical language is specialised, so medical versions
+of these models have been developed. MedGemma is a family of medical vision-language
+models built on Gemma~3, in 4B and 27B sizes~\cite{sellergren2025medgemma,gemma2025gemma3}.
+Its image encoder, MedSigLIP, is derived from the 400M-parameter variant of the SigLIP
+encoder and further trained on medical images~\cite{sellergren2025medgemma}. MedGemma
+is released with open weights, which means it can be run and further trained on local
+hardware. The 4B model is the base of CURE, the model studied in this thesis.
+
+\section{Anatomy of a vision-language model}
+\label{sec:bg-anatomy}
+
+Most current vision-language models share the same three parts: a vision encoder, a
+connector, and a language decoder. Figure~\ref{fig:vlm-anatomy} shows how they fit
+together for the model used in this work.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[
+      node distance=7mm and 7mm,
+      box/.style={draw, rounded corners=2pt, align=center, minimum height=10mm,
+                  text width=27mm, font=\small},
+      arr/.style={-{Stealth[length=2mm]}, semithick}]
+    \node[box] (img) {Chest X-ray\\(input image)};
+    \node[box, right=of img] (enc) {Vision encoder\\(SigLIP family)};
+    \node[box, right=of enc] (con) {Connector\\256 image tokens};
+    \node[box, below=of con] (dec) {Language decoder};
+    \node[box, below=of enc] (txt) {Text prompt\\tokens};
+    \node[box, below=of dec] (out) {Report text\\with boxes};
+    \draw[arr] (img) -- (enc);
+    \draw[arr] (enc) -- (con);
+    \draw[arr] (con) -- (dec);
+    \draw[arr] (txt) -- (dec);
+    \draw[arr] (dec) -- (out);
+  \end{tikzpicture}
+  \caption{The three parts of a vision-language model, shown for a Gemma~3 based model
+           such as MedGemma. The image is encoded, turned into a fixed number of image
+           tokens and placed next to the text prompt; the language decoder then writes
+           the report one token at a time.}
+  \label{fig:vlm-anatomy}
+\end{figure}
+
 \subsection{Vision encoder}
-% TODO: write this section.
-\subsection{Connector and image tokens}
-% TODO: write this section.
-\subsection{Language decoder and autoregressive generation}
-% TODO: write this section.
-\subsection{Expressing bounding boxes in text}
-% TODO: write this section.
+\label{sec:bg-encoder}
 
-\section{How a vision--language model is trained from a base model}
-% TODO: write this section.
+The vision encoder turns the image into a set of feature vectors. In current models it
+is usually a Vision Transformer trained with image-text pretraining
+(Section~\ref{sec:bg-clip}). In Gemma~3, the encoder is a 400M-parameter SigLIP variant
+that takes square images resized to 896$\times$896 pixels~\cite{gemma2025gemma3}.
+
+\subsection{Connector and image tokens}
+\label{sec:bg-connector}
+
+The features from the encoder do not live in the same space as the word embeddings of
+the language model, so a connector maps them across. Gemma~3 condenses the vision
+embeddings into a fixed set of 256 vectors~\cite{gemma2025gemma3}. These vectors are
+placed in the input sequence next to the text tokens and are treated by the language
+model in the same way as words. They are sometimes called soft tokens, because they do
+not correspond to any entry in the vocabulary. During fine-tuning the model is not asked
+to predict them; they are only context (Section~\ref{sec:training}).
+
+\subsection{Language decoder and autoregressive generation}
+\label{sec:bg-decoder}
+
+The language decoder is a transformer that predicts the next token from all the tokens
+before it, including the image tokens and the prompt. A report is generated one token
+at a time: the model predicts a token, appends it to the sequence and predicts again,
+until it produces an end-of-turn token. Training uses the same mechanism. The model is
+given the correct report and is penalised, with a cross-entropy loss, whenever it
+assigns a low probability to the next correct token. Instruction-tuned models also
+expect the conversation to follow a fixed chat template, with separate turns for the
+user and for the model.
+
+\subsection{Expressing bounding boxes in text}
+\label{sec:bg-boxes-in-text}
+
+A language model only produces text, so a bounding box has to be written as text.
+Two approaches are common. In the first, coordinates are turned into discrete tokens
+that are added to the vocabulary. Pix2seq framed object detection in this way, with
+boxes and class labels expressed as sequences of discrete tokens~\cite{chen2022pix2seq},
+and Kosmos-2 used location tokens to ground phrases in images~\cite{peng2023kosmos2}.
+MAIRA-2 also marks grounded phrases with special tokens. In the second approach the
+coordinates are written as ordinary numbers. CURE writes each box after its sentence as
+four numbers in square brackets, the centre $x$, centre $y$, width and height, each
+normalised to the size of the image:
+
+\begin{center}
+  \texttt{Aortic elongation [0.58,0.61,0.20,0.54].}
+\end{center}
+
+Writing boxes as text has two consequences that matter for this thesis. The output has
+to be parsed, and a malformed box is simply lost. On the other hand, a corrected report
+can be written in exactly the same format, so a reviewer's correction can be turned
+directly into a training example for the same model.
+
+\section{How a vision-language model is trained from a base model}
+\label{sec:bg-training}
+
 \subsection{Pretraining, instruction tuning and task fine-tuning}
-% TODO: write this section.
+\label{sec:bg-stages}
+
+A model like MedGemma is produced in stages. Pretraining teaches the general ability
+to predict text and to relate images to text, using very large amounts of data.
+Instruction tuning then teaches the model to follow prompts. FLAN showed that
+fine-tuning a large pretrained model on many tasks phrased as instructions improves its
+ability to handle new tasks~\cite{wei2021flan}, and LLaVA applied the same idea to
+images~\cite{liu2023llava}. The last stage is task fine-tuning, where the model is
+specialised for one narrow job. CURE is a task fine-tune of MedGemma for grounded chest
+X-ray reports, and the models trained in this thesis are a further task fine-tune of
+CURE.
+
 \subsection{Full fine-tuning versus parameter-efficient adaptation}
-% TODO: write this section.
+\label{sec:bg-peft}
+
+The simplest way to fine-tune is to update every weight of the model. For a model with
+billions of parameters this is expensive. The optimiser keeps extra state for every
+trainable weight, so memory use grows to several times the size of the model, and every
+new version is a full copy of the model on disk. Parameter-efficient methods avoid this
+by keeping the original weights frozen and training a small number of new parameters.
+Adapters, small layers inserted into a pretrained network, were an early example of
+this approach~\cite{houlsby2019adapters}. LoRA is the method used by CURE.
+
 \subsection{LoRA: low-rank adapters and which modules are trained}
-% TODO: write this section.
+\label{sec:bg-lora}
+
+LoRA keeps a pretrained weight matrix $W_0 \in \mathbb{R}^{d \times k}$ frozen and adds a
+low-rank update to it~\cite{hu2021lora}:
+\begin{equation}
+  \label{eq:lora}
+  W = W_0 + \frac{\alpha}{r}\, B A,
+  \qquad B \in \mathbb{R}^{d \times r},\; A \in \mathbb{R}^{r \times k},\;
+  r \ll \min(d, k).
+\end{equation}
+Only $A$ and $B$ are trained. $B$ starts at zero, so at the beginning of training the
+model behaves exactly like the base model. The rank $r$ controls how many parameters are
+added and $\alpha$ scales the size of the update. Because the base weights never change,
+one base model can be used with different adapters, and a new version of the model is
+just a new set of adapter weights.
+
+The adapter has to be attached to particular layers. CURE's adapter uses rank $r=16$,
+$\alpha=32$ and a dropout of 0.05, and is attached to the attention projections
+(query, key, value and output), the feed-forward projections of the language model, and
+layers of the vision encoder. It also trains full copies of two layers: the token
+embedding and the output layer that maps back to the vocabulary. These two layers are
+large, so they account for most of the 1.38 billion trainable parameters when CURE is
+trained further (Section~\ref{sec:training}), and they are the reason why CURE's adapter
+is a few gigabytes rather than a few megabytes. It is still much smaller than the base
+model, and only one copy of the base model is needed for any number of versions.
+
 \subsection{Continual updates: catastrophic forgetting and replay}
-% TODO: write this section.
+\label{sec:bg-forgetting}
+
+When a trained network is trained further on new data, it can lose what it learned
+before. This is known as catastrophic forgetting~\cite{kirkpatrick2017forgetting}. It is
+a direct risk for a correction loop, because each update trains on a small set of
+corrected cases that do not represent everything the model is expected to handle.
+
+Two families of methods address the problem. Regularisation methods slow down learning
+on the weights that were important for earlier tasks; elastic weight consolidation is
+the best-known example~\cite{kirkpatrick2017forgetting}. Replay methods mix examples of
+earlier data into the new training data, so the model keeps practising what it already
+knew~\cite{rolnick2019replay}. This thesis uses replay: every correction is mixed with
+examples from the training split of the dataset, written in the same output format
+(Section~\ref{sec:training}).
+
+Forgetting is not the only way an update can go wrong. Even a new model that is better
+on average can make new mistakes on cases the old model handled correctly. Reducing
+these regressions has been studied as a goal of its own when models are
+updated~\cite{yan2021pct}. Both problems lead to the same conclusion: a new version
+should not be accepted on the basis of its training results, but only after it has
+been tested on data it has not seen (Section~\ref{sec:bg-gating}).
 
 \section{Grounded radiology report generation}
-% TODO: write this section.
+\label{sec:bg-grounded}
+
 \subsection{Report generation without localisation}
-% TODO: write this section.
+\label{sec:bg-ungrounded}
+
+Before grounding, report generation models produced free text. R2Gen, for example,
+generated reports with a memory-driven transformer and was evaluated on the IU X-Ray
+and MIMIC-CXR datasets~\cite{chen2020r2gen}. MIMIC-CXR is one of the largest sources of
+chest X-rays with reports; its JPG release contains 377,110 chest X-rays from 227,827
+imaging studies~\cite{johnson2019mimiccxrjpg}. Free-text models are usually evaluated
+with text similarity to the reference report. The weakness discussed in
+Chapter~\ref{ch:introduction} remains: the reader cannot see which part of the image a
+sentence is based on, so a wrong finding cannot be told apart from a correct one by
+looking at the image.
+
 \subsection{MAIRA-2}
-% TODO: write this section.
+\label{sec:bg-maira2}
+
+MAIRA-2 introduced the task of grounded report generation, in which a chest X-ray
+report is produced together with the location of individual findings on the
+image~\cite{bannur2024maira2}. It combines a re-trained Rad-DINO image encoder, kept
+frozen, with a language model initialised from Vicuna~7B~v1.5~\cite{bannur2024maira2}.
+Its processor can also take a lateral view, a prior study and clinical information such
+as the indication; in this thesis only the current frontal image is given to it, so
+that both models receive the same input. MAIRA-2's training data includes PadChest-GR,
+and it is released as a complete model. It is used in this thesis only as a reference
+point and is never trained further.
+
 \subsection{CURE: MedGemma-4B with a LoRA adapter}
-% TODO: write this section.
+\label{sec:bg-cure}
+
+CURE is a LoRA adapter on top of MedGemma~4B~\cite{messina2026cure}. It is trained with
+a curriculum-guided multi-task procedure and learns to localise and describe anatomical
+regions, including normal anatomy, with the aim of reducing hallucinated abnormalities.
+It was fine-tuned on Chest ImaGenome, MS-CXR and PadChest-GR~\cite{messina2026cure};
+MS-CXR is a dataset of phrase grounding annotations made by
+radiologists~\cite{boecking2022biovil}. CURE writes its boxes as numbers in the text,
+as described in Section~\ref{sec:bg-boxes-in-text}. The published adapter is the
+starting point of all the experiments in this thesis and is referred to as version~v1.
+Table~\ref{tab:maira-vs-cure} summarises how the two models differ.
+
+\begin{table}[t]
+  \centering
+  \small
+  \begin{tabular}{p{0.22\textwidth}p{0.33\textwidth}p{0.33\textwidth}}
+    \toprule
+    \textbf{Property} & \textbf{MAIRA-2} & \textbf{CURE} \\
+    \midrule
+    Language model    & initialised from Vicuna 7B v1.5 & MedGemma 4B (Gemma 3 based) \\
+    Image encoder     & re-trained Rad-DINO, frozen     & MedSigLIP (SigLIP 400M variant) \\
+    Form of release   & complete model                  & LoRA adapter on an open base model \\
+    Box output        & special tokens                  & numbers in the text, $[c_x, c_y, w, h]$ \\
+    Trained with PadChest-GR & yes                      & yes \\
+    Role in this thesis & fixed reference               & model that is trained further \\
+    \bottomrule
+  \end{tabular}
+  \caption{The two grounded report generation models compared in this thesis.}
+  \label{tab:maira-vs-cure}
+\end{table}
 
 \section{Datasets for grounded chest X-ray reporting}
-% TODO: write this section.
+\label{sec:bg-datasets}
+
 \subsection{PadChest and PadChest-GR}
-% TODO: write this section.
+\label{sec:bg-padchest}
+
+PadChest is a large chest X-ray dataset from Spain, with more than 160,000 images from
+67,000 patients collected between 2009 and 2017 and labelled with 174 different
+radiographic findings~\cite{bustos2020padchest}. PadChest-GR is its grounded extension:
+a bilingual dataset of 4,555 studies with grounded reports, of which 3,099 are abnormal
+and 1,456 are normal~\cite{castro2024padchestgr}. Each report is broken down into
+findings written in Spanish and English, and findings that have a location are given one
+or more bounding boxes. This box-level ground truth is what makes the work in this thesis
+possible: it allows predicted boxes to be scored, and it allows corrections to be
+derived automatically (Section~\ref{sec:oracle}).
+
 \subsection{Official splits and data leakage}
-% TODO: write this section.
+\label{sec:bg-leakage}
+
+PadChest-GR comes with an official division into training, validation and test
+splits. A split only protects an evaluation if it is respected. Data leakage, where
+information from the evaluation data reaches the model during training, is a common
+cause of overstated results in machine learning based research~\cite{kapoor2022leakage}.
+Here the risk is direct, because MAIRA-2 and CURE were both trained with PadChest-GR. A
+study from the training split measures what a model remembers, not how well it
+generalises. This thesis therefore uses the splits in a fixed way: the test split only
+for evaluation, the validation split as the source of corrections, and the training split
+only for replay during training. Section~\ref{sec:leakage} shows what happened when the
+first benchmark of this project did not follow this rule.
 
 \section{Human-in-the-loop correction and model-update gating}
-% TODO: write this section.
+\label{sec:bg-gating}
+
+A grounded report can be corrected in a structured way. A reviewer can move a box that is
+in the wrong place, rename a finding, delete a finding that is not there, or add one that
+the model missed. Each of these corrections tells the model something specific, and
+because the corrected report can be written in the model's own output format
+(Section~\ref{sec:bg-boxes-in-text}), it can be used directly as a training example. Free
+text does not allow this: a reviewer can rewrite a sentence, but the correction is not
+tied to a region of the image.
+
+Using corrections to update a model in use raises the problems described in
+Section~\ref{sec:bg-forgetting}. The model may forget, and a new version may make new
+mistakes even if it is better on average. In software engineering the equivalent risk is
+handled with regression tests: every new version must pass the same tests before it is
+released. This thesis applies the same idea to model versions. A new version is only
+accepted if it is not worse than the current version on a fixed set of held-out studies,
+judged with fixed tolerances and a statistical test. This check is called the adoption
+gate in the rest of the thesis (Section~\ref{sec:gate}).
+
+Collecting corrections from clinicians is slow and their availability is limited. To
+study the loop at a known quality, this thesis uses an oracle reviewer that derives
+corrections from the ground truth of the validation split (Section~\ref{sec:oracle}).
+Because the oracle never misses an error and never makes one, the results it produces are
+an upper bound on what corrections of the same volume could achieve.
 
 \section{Evaluation methodology}
-% TODO: write this section.
+\label{sec:bg-evaluation}
+
 \subsection{IoU-based box matching}
-% TODO: write this section.
+\label{sec:bg-iou}
+
+The overlap between a predicted box $P$ and a ground-truth box $G$ is measured with the
+intersection over union (IoU):
+\begin{equation}
+  \label{eq:iou}
+  \mathrm{IoU}(P, G) = \frac{|P \cap G|}{|P \cup G|}.
+\end{equation}
+An IoU of 1 means the boxes are identical and 0 means they do not overlap. Threshold-based
+IoU matching is the usual way of scoring object detectors on benchmarks such as
+COCO~\cite{lin2014coco}.
+
+Each image can have several predicted and several ground-truth boxes, so they must be
+paired before they are scored. In this thesis the pairing is greedy and one-to-one: all
+pairs are sorted by IoU, the pair with the highest IoU is matched first, and no box can be
+matched twice. A matched pair with an IoU of at least 0.5 counts as a true positive (TP).
+Predicted boxes without such a match are false positives (FP) and ground-truth boxes
+without one are false negatives (FN). From these counts:
+\begin{equation}
+  \label{eq:prf}
+  \mathrm{precision} = \frac{TP}{TP + FP}, \qquad
+  \mathrm{recall} = \frac{TP}{TP + FN}, \qquad
+  F_1 = \frac{2 \cdot \mathrm{precision} \cdot \mathrm{recall}}
+             {\mathrm{precision} + \mathrm{recall}}.
+\end{equation}
+The hallucination rate is defined as $1 - \mathrm{precision}$, the share of predicted boxes
+that match no ground-truth box. The mean IoU is computed over matched pairs. Results can
+be aggregated in two ways: micro-averaged, by pooling the counts of all images, or
+per image, by computing the metric for each image and averaging. The two can differ,
+because pooling gives more weight to images with many findings.
+
+Two further measures are used. Neither model gives a confidence score for its boxes, so the
+usual average precision cannot be computed; instead a score-free surrogate averages the
+detection result over IoU thresholds from 0.50 to 0.95. Keyword F1 measures the naming of
+findings by matching the predicted finding texts against the ground-truth labels. The exact
+definitions are given in Section~\ref{sec:metrics}.
+
 \subsection{Bootstrap confidence intervals and paired tests}
-% TODO: write this section.
+\label{sec:bg-bootstrap}
+
+A difference between two models on one test set may be real or may be due to which
+studies happen to be in the test set. The bootstrap estimates this uncertainty by
+resampling. The test set is sampled with replacement many times, the metric is computed on
+each sample, and the spread of the results gives a confidence interval.
+%% TODO(cite): Efron (1979) for the bootstrap -- details not yet verified at source.
+
+When two models are evaluated on the same studies, a paired version is used. For each
+resample the same studies are used for both models and the difference between them is
+recorded. The 95\% confidence interval of the difference is taken from the 2.5th and
+97.5th percentiles of these differences, and a two-sided $p$-value from the share of
+resamples in which the difference falls on the other side of zero. This kind of paired
+significance test is standard practice when two systems are compared on a common test
+set~\cite{koehn2004significance}. In this thesis 2,000 resamples are used, so the smallest
+$p$-value that can be resolved is of the order of $10^{-3}$, and smaller values are
+reported as $p < 0.001$.
+
+A non-significant difference does not show that two models are equivalent. It means that
+the test could not detect a difference, and the confidence interval shows how large a
+difference is still consistent with the data. The results in Chapter~\ref{ch:results} are
+reported with this in mind.
 
 \section{Summary}
-% TODO: write this section.
+\label{sec:bg-summary}
+
+Vision-language models combine an image encoder with a language model and can write
+reports in which each finding carries a bounding box. CURE is such a model, built as a
+LoRA adapter on the openly available MedGemma, which means it can be trained further and
+versioned on modest hardware. Training it further brings the risks of forgetting and
+regression, which replay and a held-out adoption gate are meant to control. MAIRA-2 and
+CURE were both trained with PadChest-GR, so their comparison is only meaningful on the
+official test split. Box predictions are scored with one-to-one IoU matching, and
+differences between models are tested with a paired bootstrap. Chapter~\ref{ch:methods}
+describes how these elements are put together in this work.
