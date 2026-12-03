@@ -1,53 +1,584 @@
-%% Chapter 4 -- Experiments and results: outline only (titles), to be written.
+%% =====================================================================
+%% Chapter 4 -- Experiments and results (first version, for review)
+%% Every number below comes from the stored runs in
+%% cxr_gui/outputs/ (see cxr_gui/thesis/PROJECT_DOSSIER.md). The repetition
+%% analysis in Section 4.4.3 was computed offline from the stored outputs
+%% with RX/rescore_offline.py (dedup rule).
+%% =====================================================================
 \chapter{Experiments and results}
 \label{ch:results}
 
+This chapter presents the experiments and their results. It first describes the setup and
+the checks that were made before the full run, then gives the comparison of CURE and MAIRA-2
+on the held-out test studies, the learning curve of the retrained versions, the statistical
+analysis, and the exploratory check of the narrative report step. The chapter ends with
+observations from individual outputs.
 
 \section{Experimental setup}
-% TODO: write this section.
+\label{sec:setup}
+
 \subsection{Pinned evaluation set}
-% TODO: write this section.
+\label{sec:eval-set}
+
+All results in this chapter are computed on the same 604 test studies, which together carry
+1,521 ground-truth boxes. These are all the studies of the PadChest-GR test split that have at
+least one box (Section~\ref{sec:splits}). The list of studies was written once, with a fixed
+random seed for its order, and reused without change by the baseline benchmark, by the
+adoption gate for every version and by the comparison with MAIRA-2. The comparison script also
+refuses to report anything unless it first reproduces the published F1 of every model to four
+decimal places, so that the numbers in different tables are known to come from the same
+scoring.
+
 \subsection{Implementation details and hardware}
-% TODO: write this section.
-\subsection{Pilot run and engineering verification}\label{sec:pilot}
-% TODO: write this section.
+\label{sec:implementation}
 
-\section{Evaluation metrics}\label{sec:metrics}
-% TODO: write this section.
+The experiments were run on a rented cloud machine with one NVIDIA RTX 4090 GPU with 48\,GB of
+memory. Both models were run in bfloat16 precision. Because the two models need incompatible
+versions of the Hugging Face \texttt{transformers} library, each ran in its own Python
+environment: CURE with \texttt{transformers}~4.55.4 and \texttt{peft}~0.17.1, and MAIRA-2 with
+\texttt{transformers}~4.51.3, both on PyTorch~2.11.0 with CUDA~12.8.
+Table~\ref{tab:runtimes} gives the time taken by each stage.
 
-\section{Baseline comparison: CURE versus MAIRA-2}\label{sec:baseline}
-% TODO: write this section.
+\begin{table}[t]
+  \centering
+  \small
+  \begin{tabular}{lr}
+    \toprule
+    \textbf{Stage} & \textbf{Time} \\
+    \midrule
+    Benchmark, both models on 604 studies                 & about 1 hour \\
+    CURE v1 on the 308 validation studies                  & about 25 minutes \\
+    Deriving the oracle corrections                        & seconds (no GPU) \\
+    Training                                               & about 1.2 seconds per step \\
+    One run of the adoption gate (604 studies)             & 40 to 90 minutes \\
+    Mean time per study: CURE v1 / MAIRA-2                 & 4.6\,s / 1.2\,s \\
+    \bottomrule
+  \end{tabular}
+  \caption{Run times on one RTX 4090 (48\,GB). The whole experiment took about six hours of
+           GPU time.}
+  \label{tab:runtimes}
+\end{table}
+
+\subsection{Pilot run and engineering verification}
+\label{sec:pilot}
+
+Before the full run, the whole loop was tested on a small scale: 20 test studies for
+evaluation and 30 validation studies for corrections. The pilot exposed several defects that
+were fixed before any reported number was produced. Among them, the gate read the wrong field
+of the evaluation list, the server's detection call failed on every image, and the server
+defaulted to the CPU instead of the GPU. Table~\ref{tab:pilot} shows the pilot results that
+shaped the final method.
+
+\begin{table}[t]
+  \centering
+  \small
+  \begin{tabular}{p{0.50\textwidth}ccc}
+    \toprule
+    \textbf{Pilot run (20 test studies)} & \textbf{F1@0.5} & \textbf{Recall@0.5} & \textbf{Boxes} \\
+    \midrule
+    CURE v1, benchmark                                         & 0.3218 & 0.333 & 45 \\
+    CURE v1, scored again through the adoption gate            & 0.3218 & 0.333 & 45 \\
+    v2, first training format (sentence repeated per box,
+        replay included normal studies)                        & 0.2295 & 0.167 & 19 \\
+    v2, final training format                                  & 0.3117 & 0.286 & 35 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Pilot results on 20 test studies. Twenty studies are too few to compare models; the
+           pilot was used only to check that every stage behaves correctly.}
+  \label{tab:pilot}
+\end{table}
+
+The first two rows show that the gate is consistent with the benchmark: when v1 was scored
+through the gate, all 20 generated reports were identical to those of the benchmark and every
+difference was exactly zero. This check matters because every later verdict depends on the
+gate measuring the same thing as the benchmark.
+
+The third row shows what went wrong with the first training format. The targets repeated a
+sentence once for every box (``\emph{finding [b1]. finding [b2].}'') instead of writing all
+boxes on one sentence as CURE does, and the replay examples included studies with only normal
+findings, which neither the corrections nor the evaluation set contain. The resulting model
+produced fewer than half as many boxes, its recall halved, and it learned to open many reports
+with the same stock sentence. With targets in CURE's own format and replay limited to studies
+with boxes (Sections~\ref{sec:oracle-derive} and~\ref{sec:replay}), the pilot model behaved
+normally (last row). The trainer itself was verified with the smoke test described in
+Section~\ref{sec:trainer-verification}.
+
+\section{Evaluation metrics}
+\label{sec:metrics}
+
+The metrics follow Section~\ref{sec:bg-iou}. Predicted and ground-truth boxes are matched
+greedily and one to one by IoU in original-image pixels, and a match with an IoU of at least 0.5
+is a true positive. The main metrics are:
+
+\begin{itemize}
+  \item \textbf{F1@0.5}, precision and recall at IoU $\ge$ 0.5, micro-averaged over all 604
+        studies (the counts of true positives, false positives and false negatives are pooled
+        before the ratios are computed);
+  \item \textbf{hallucination rate}, $1 - \text{precision@0.5}$, the share of predicted boxes
+        that match no ground-truth box;
+  \item \textbf{mean IoU}, the average IoU of matched pairs, pooled over all pairs (micro). The
+        per-study average (macro) is lower, because a study in which nothing is matched counts
+        as zero;
+  \item \textbf{mAP-like score}, the micro F1 averaged over IoU thresholds from 0.50 to 0.95.
+        Neither model gives confidence scores for its boxes, so the usual average precision is
+        not defined and this score-free version is used instead;
+  \item \textbf{keyword F1}, which compares the predicted finding texts with the ground-truth
+        labels. Both are normalised, and two texts match if one contains the other or if their
+        string similarity (Python's \texttt{difflib}) is at least 0.8.
+\end{itemize}
+
+For the paired tests, each metric is also computed per study: the mean IoU, the F1@0.5 and the
+keyword F1 of each study. These per-study values are the inputs of the paired bootstrap
+(Section~\ref{sec:gate-significance}). Because micro-averaging gives more weight to studies with
+many findings and the per-study values give every study the same weight, the two can disagree,
+and both are reported.
+
+\section{Baseline comparison: CURE versus MAIRA-2}
+\label{sec:baseline}
+
 \subsection{Results on the held-out test studies}
-% TODO: write this section.
-\subsection{Handling of failed generations}\label{sec:failed-generations}
-% TODO: write this section.
+\label{sec:baseline-results}
+
+Table~\ref{tab:baseline} compares the published CURE adapter (v1) with MAIRA-2 on the 604
+held-out test studies.
+
+\begin{table}[t]
+  \centering
+  \small
+  \begin{tabular}{lcc}
+    \toprule
+    \textbf{Metric} & \textbf{CURE v1} & \textbf{MAIRA-2} \\
+    \midrule
+    Studies scored                    & 604    & 604    \\
+    F1@0.5                            & 0.2226 & 0.2379 \\
+    Precision@0.5                     & 0.246  & 0.258  \\
+    Recall@0.5                        & 0.203  & 0.221  \\
+    Hallucination rate@0.5            & 0.754  & 0.742  \\
+    Mean IoU (micro)                  & 0.416  & 0.440  \\
+    Mean IoU (macro, per study)       & 0.281  & 0.298  \\
+    mAP-like score (IoU 0.50--0.95)   & 0.085  & 0.100  \\
+    Keyword F1                        & 0.175  & 0.215  \\
+    Predicted boxes                   & 1,255  & 1,304  \\
+    \bottomrule
+  \end{tabular}
+  \caption{CURE v1 and MAIRA-2 on the 604 held-out PadChest-GR test studies (1,521 ground-truth
+           boxes). Micro-averaged unless stated otherwise.}
+  \label{tab:baseline}
+\end{table}
+
+MAIRA-2 is ahead of CURE on every metric, but by modest amounts. In the paired comparison
+(Section~\ref{sec:significance}) the per-study difference in F1@0.5 is $-0.031$ (95\% CI $-0.056$
+to $-0.005$, $p = 0.017$) and in keyword F1 $-0.056$ ($-0.077$ to $-0.035$, $p < 0.001$), both in
+favour of MAIRA-2. The difference in mean IoU, $-0.017$ ($-0.038$ to $+0.003$, $p = 0.103$), is not
+significant. MAIRA-2 therefore finds more of the annotated findings and names them better, but
+the boxes that each model does get right are of similar quality. Both models are far from the
+ground truth in absolute terms: about three quarters of all predicted boxes do not overlap any
+annotated finding by at least 0.5 IoU.
+
+\subsection{Handling of failed generations}
+\label{sec:failed-generations}
+
+In the first run MAIRA-2 failed on 10 of the 604 studies. In each case the generated text
+reached the limit of 450 new tokens in the middle of a grounded phrase, and MAIRA-2's own parser
+then rejected the whole report because a phrase marker was left open. These studies were run
+again and parsed by keeping every complete phrase and discarding only the unfinished one, so both
+models are scored on all 604 studies. Scored only on the 594 studies it completed, MAIRA-2 had an
+F1@0.5 of 0.2507 instead of 0.2379. Leaving out the failures would have removed the hardest
+studies for one model only and overstated its advantage by 0.013. CURE had no failures.
+
 \subsection{Comparison with the preliminary benchmark}
-% TODO: write this section.
+\label{sec:baseline-preliminary}
 
-\section{Learning-curve results}\label{sec:curve}
-% TODO: write this section.
+Table~\ref{tab:benchmark-runs} places the final result next to the two earlier benchmarks: the
+first one, in which most studies came from the training split (Section~\ref{sec:leakage}), and an
+intermediate run on 200 test studies.
+
+\begin{table}[t]
+  \centering
+  \small
+  \begin{tabular}{p{0.40\textwidth}cccc}
+    \toprule
+    & \multicolumn{2}{c}{\textbf{F1@0.5}} & \multicolumn{2}{c}{\textbf{Hallucination@0.5}} \\
+    \textbf{Benchmark} & \textbf{CURE} & \textbf{MAIRA-2} & \textbf{CURE} & \textbf{MAIRA-2} \\
+    \midrule
+    200 studies, split not respected (64\% training)  & 0.341 & 0.245 & 0.631 & 0.709 \\
+    200 test studies                                   & 0.210 & 0.253 & 0.769 & 0.712 \\
+    All 604 test studies (final)                       & 0.223 & 0.238 & 0.754 & 0.742 \\
+    \bottomrule
+  \end{tabular}
+  \caption{The three benchmarks of this project. Only the last two use held-out studies; the
+           604-study run is the one reported throughout this thesis.}
+  \label{tab:benchmark-runs}
+\end{table}
+
+The ranking reverses between the first benchmark and the two held-out ones, and the change is
+not symmetric. From the leaked sample to the held-out studies, CURE's F1 falls from 0.341 to
+0.210 and its hallucination rate rises from 0.631 to 0.769, while MAIRA-2's F1 hardly moves
+(0.245 to 0.253). A model that generalises well should not depend much on which studies are
+chosen; CURE's large drop shows how strongly its first result relied on studies it had been
+trained on. On all 604 test studies the gap between the two models is smaller than on 200
+(0.015 instead of 0.043), which is why the 200-study runs are treated as preliminary. The two
+held-out runs used different versions of PyTorch (2.6.0 and 2.11.0); this is very unlikely to
+explain differences of this size but is noted for completeness.
+
+\section{Learning-curve results}
+\label{sec:curve}
+
+Three new versions of the CURE adapter were trained from v1 on 50, 150 and 300 oracle
+corrections, as described in Section~\ref{sec:training-config}, and each was scored on the 604
+test studies. Table~\ref{tab:curve} and Figure~\ref{fig:learning-curve} show the results.
+
+\begin{table}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{lcccccccc}
+    \toprule
+    \textbf{Version} & \textbf{Corr.} & \textbf{F1@0.5} & \textbf{Prec.} & \textbf{Recall}
+      & \textbf{Halluc.} & \textbf{Mean IoU} & \textbf{Boxes} & \textbf{Gate} \\
+    \midrule
+    v1 & 0   & 0.2226 & 0.246 & 0.203 & 0.754 & 0.416 & 1,255 & baseline \\
+    v2 & 50  & 0.2205 & 0.279 & 0.182 & 0.721 & 0.423 &   992 & pass \\
+    v3 & 150 & 0.2321 & 0.271 & 0.203 & 0.729 & 0.415 & 1,142 & pass \\
+    v4 & 300 & 0.2318 & 0.260 & 0.209 & 0.740 & 0.414 & 1,223 & pass \\
+    \bottomrule
+  \end{tabular}
+  \caption{Learning curve on the 604 test studies (micro-averaged). v1 is the published adapter;
+           v2 to v4 were each trained from v1 on the given number of oracle corrections.}
+  \label{tab:curve}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig_learning_curve.png}
+  \caption{F1@0.5 (left) and precision and recall at IoU $\ge$ 0.5 (right) of CURE against the
+           number of oracle corrections used for training, on the 604 test studies. The dashed
+           line is MAIRA-2 on the same studies.}
+  \label{fig:learning-curve}
+\end{figure}
+
 \subsection{Gate verdict for each version}
-% TODO: write this section.
+\label{sec:gate-verdicts}
+
+All three versions passed the adoption gate. Table~\ref{tab:gate} shows the differences from v1
+on the three metrics the gate checks, next to the tolerances.
+
+\begin{table}[t]
+  \centering
+  \small
+  \begin{tabular}{lccc}
+    \toprule
+    & \textbf{$\Delta$ mean IoU} & \textbf{$\Delta$ F1@0.5} & \textbf{$\Delta$ hallucination} \\
+    \textbf{Tolerance} & $\ge -0.005$ & $\ge -0.005$ & $\le +0.010$ \\
+    \midrule
+    v2 (50)  & $+0.0072$ & $-0.0021$ & $-0.0330$ \\
+    v3 (150) & $-0.0009$ & $+0.0095$ & $-0.0244$ \\
+    v4 (300) & $-0.0015$ & $+0.0092$ & $-0.0138$ \\
+    \bottomrule
+  \end{tabular}
+  \caption{Aggregate differences from v1 on the metrics checked by the adoption gate. Every value
+           is within its tolerance, so every version passes.}
+  \label{tab:gate}
+\end{table}
+
+None of the versions came close to failing. The largest movement against a tolerance is v2's
+small drop in F1 ($-0.0021$ against an allowed $-0.005$); the largest favourable movement is in
+the hallucination rate, which fell for every version. The training runs themselves behaved as
+expected: the training loss fell from 0.90 to 0.49 for v2, from 1.63 to 0.46 for v3 and from 1.55
+to 0.37 for v4 (means over the first and last 20 steps), and the adapter weights changed by 2.6\%,
+4.6\% and 8.1\% respectively.
+
 \subsection{Precision, recall and hallucination}
-% TODO: write this section.
+\label{sec:curve-prf}
+
+The clearest effect of the corrections is on precision. Every trained version has a higher
+precision and a lower hallucination rate than v1: the hallucination rate falls from 0.754 to
+0.721, 0.729 and 0.740. Recall moves much less: it drops to 0.182 for v2, is unchanged for v3 and
+rises slightly to 0.209 for v4. The F1 score, which combines the two, is slightly lower than v1 for
+v2, because v2 draws far fewer boxes (992 against 1,255), and then rises to 0.2321 for v3 and stays
+at that level for v4.
+
+This pattern matches the composition of the corrections (Section~\ref{sec:oracle-composition}).
+The oracle deleted 40\% of CURE's predicted boxes, so the strongest signal in the corrections is
+to stop drawing boxes where there is no finding. With 50 corrections the model mainly becomes more
+cautious; with 150 and 300 it recovers the number of boxes while keeping part of the gain in
+precision. Most of the improvement in F1 is already present at 150 corrections, and doubling the
+number of corrections to 300 adds nothing further. The gain is therefore one of fewer false boxes
+rather than more findings found.
+
 \subsection{Output length and keyword metrics}
-% TODO: write this section.
+\label{sec:curve-keywords}
 
-\section{Statistical significance analysis}\label{sec:significance}
-% TODO: write this section.
+The micro-averaged keyword F1 moves in an unexpected way. It rises from 0.175 for v1 to 0.198 for
+v2, but then falls to 0.130 for v3 and 0.069 for v4. At the same time the paired per-study keyword
+F1 is significantly higher than v1 for all three versions (Table~\ref{tab:sig-v1}). The two results
+seem to contradict each other.
+
+The individual outputs explain the difference. Most reports of the trained versions are of normal
+length: the median length is 130 characters for v1 and 145 for v4. A minority of reports, however,
+fall into a repetition loop, in which one sentence is written again and again until the report is
+thousands of characters long. Table~\ref{tab:repetition} counts these reports and shows how much of
+the keyword error they cause.
+
+\begin{table}[t]
+  \centering
+  \small
+  \begin{tabular}{lcccc}
+    \toprule
+    & \textbf{v1} & \textbf{v2} & \textbf{v3} & \textbf{v4} \\
+    \midrule
+    Reports with a sentence repeated 5 or more times     & 0     & 1     & 16    & 64    \\
+    Median report length (characters)                    & 130   & 93    & 115   & 145   \\
+    Mean report length (characters)                      & 140   & 110   & 209   & 478   \\
+    Unmatched keywords, all reports                      & 1,322 & 1,042 & 2,918 & 7,446 \\
+    Unmatched keywords in the repeating reports          & 0     & 34    & 1,673 & 6,209 \\
+    \midrule
+    Keyword F1, as generated                             & 0.175 & 0.198 & 0.130 & 0.069 \\
+    Keyword F1, exact repeated sentences removed         & 0.176 & 0.201 & 0.194 & 0.190 \\
+    F1@0.5, exact repeated sentences removed             & 0.224 & 0.221 & 0.233 & 0.233 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Repetition in the generated reports on the 604 test studies. The last three rows come
+           from re-scoring the stored outputs after removing exact repeats of a sentence within a
+           report; this is a post-hoc analysis and is not part of the gated results.}
+  \label{tab:repetition}
+\end{table}
+
+In v4, 64 of the 604 reports (10.6\%) contain a repeated sentence, and these 64 reports account for
+6,209 of its 7,446 unmatched keywords (83\%). Micro-averaging counts every repeated sentence as a
+separate false keyword, so a few looping reports dominate the pooled score, while the per-study
+score counts each study once. When exact repeats are removed from each report, the keyword F1 of v3
+and v4 rises to 0.194 and 0.190, above v1, and the box metrics hardly change (F1@0.5 changes by less
+than 0.002 for every version). The low keyword F1 of v3 and v4 is therefore not a loss of
+naming ability but a side effect of repetition in a minority of reports. The repetition becomes more
+frequent with more corrections, so it is a cost of the training procedure that a real deployment
+would need to address, for example by removing repeated sentences after generation.
+
+\section{Statistical significance analysis}
+\label{sec:significance}
+
+Two paired comparisons were made on the 604 studies with the bootstrap of
+Section~\ref{sec:gate-significance}: each trained version against v1, and each version of CURE
+against MAIRA-2. Differences are given as the version minus the reference, so a positive value
+favours the version. Figure~\ref{fig:paired} shows the F1 results of both comparisons.
+
 \subsection{Trained versions against CURE v1}
-% TODO: write this section.
-\subsection{CURE versions against MAIRA-2}
-% TODO: write this section.
+\label{sec:sig-v1}
 
-\section{Automated report-generation experiment (exploratory, non-clinical)}\label{sec:report-check}
-% TODO: write this section.
+\begin{table}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{lcccccc}
+    \toprule
+    \textbf{Version} & \textbf{$\Delta$ F1@0.5 [95\% CI]} & \textbf{$p$}
+      & \textbf{$\Delta$ IoU [95\% CI]} & \textbf{$p$}
+      & \textbf{$\Delta$ keyword F1 [95\% CI]} & \textbf{$p$} \\
+    \midrule
+    v2 (50)  & $+0.009$ [$-0.012$, $+0.031$] & 0.424 & $+0.014$ [$-0.004$, $+0.031$] & 0.140   & $+0.029$ [$+0.012$, $+0.045$] & $<0.001$ \\
+    v3 (150) & $+0.031$ [$+0.008$, $+0.056$] & 0.008 & $+0.038$ [$+0.020$, $+0.057$] & 0.001   & $+0.030$ [$+0.013$, $+0.048$] & $<0.001$ \\
+    v4 (300) & $+0.032$ [$+0.010$, $+0.055$] & 0.003 & $+0.037$ [$+0.019$, $+0.055$] & $<0.001$ & $+0.025$ [$+0.009$, $+0.043$] & 0.002 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Paired per-study differences from CURE v1 on the 604 test studies (2,000 bootstrap
+           resamples).}
+  \label{tab:sig-v1}
+\end{table}
+
+Table~\ref{tab:sig-v1} shows that v3 and v4 are significantly better than v1 on all three per-study
+metrics, while v2 is significantly better only on keyword F1. The per-study improvement in F1@0.5
+(about $+0.03$) is larger than the aggregate one (about $+0.01$, Table~\ref{tab:curve}), because the
+per-study average gives the many studies with one or two findings the same weight as the few with
+many.
+
+Three versions are compared with the same baseline, so the chance of a false positive among them is
+higher than for a single test. With a Bonferroni correction for three comparisons, the threshold
+becomes $0.05/3 \approx 0.017$. All the significant results for v3 and v4 remain below it, and the
+conclusion does not change. The comparison of v1 with MAIRA-2 in Section~\ref{sec:baseline} is a
+single comparison planned before the experiment and is not corrected.
+
+\subsection{CURE versions against MAIRA-2}
+\label{sec:sig-maira}
+
+\begin{table}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{lcccccc}
+    \toprule
+    \textbf{Version} & \textbf{$\Delta$ F1@0.5 [95\% CI]} & \textbf{$p$}
+      & \textbf{$\Delta$ IoU [95\% CI]} & \textbf{$p$}
+      & \textbf{$\Delta$ keyword F1 [95\% CI]} & \textbf{$p$} \\
+    \midrule
+    v1       & $-0.031$ [$-0.056$, $-0.005$] & 0.017 & $-0.017$ [$-0.038$, $+0.003$] & 0.103 & $-0.056$ [$-0.077$, $-0.035$] & $<0.001$ \\
+    v2 (50)  & $-0.021$ [$-0.047$, $+0.003$] & 0.089 & $-0.004$ [$-0.025$, $+0.018$] & 0.731 & $-0.027$ [$-0.050$, $-0.005$] & 0.011 \\
+    v3 (150) & $+0.001$ [$-0.027$, $+0.028$] & 0.997 & $+0.021$ [$-0.001$, $+0.041$] & 0.064 & $-0.025$ [$-0.045$, $-0.005$] & 0.009 \\
+    v4 (300) & $+0.001$ [$-0.025$, $+0.028$] & 0.938 & $+0.019$ [$-0.001$, $+0.041$] & 0.068 & $-0.030$ [$-0.051$, $-0.010$] & 0.006 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Paired per-study differences between each CURE version and MAIRA-2 on the 604 test
+           studies (2,000 bootstrap resamples).}
+  \label{tab:sig-maira}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig_paired_differences.png}
+  \caption{Paired per-study differences in F1@0.5 with 95\% bootstrap confidence intervals: each
+           CURE version minus MAIRA-2 (left) and each trained version minus CURE v1 (right).
+           Significant results are printed in black and non-significant ones in grey.}
+  \label{fig:paired}
+\end{figure}
+
+Table~\ref{tab:sig-maira} gives the central result of this thesis. CURE v1 is significantly behind
+MAIRA-2 in per-study F1@0.5 ($p = 0.017$). After 50 corrections the difference is smaller and no
+longer significant ($p = 0.089$), and after 150 corrections it has disappeared: the difference for
+v3 is $+0.001$ with a confidence interval from $-0.027$ to $+0.028$ ($p = 0.997$). The same holds
+for v4.
+
+This result needs careful wording. A difference that is not significant does not show that the two
+models are equally good; it shows that the test could not find a difference. The confidence interval
+says how large a difference is still consistent with the data: for v3, MAIRA-2 could still be ahead
+by up to 0.027 or behind by up to 0.028. The correct statement is therefore that, after 150 oracle
+corrections, CURE is \emph{no longer significantly different} from MAIRA-2 in per-study detection
+F1. It is not correct to say that CURE matches or outperforms MAIRA-2.
+
+Two further points complete the picture. In mean IoU the trained versions lean towards CURE
+($p$ between 0.06 and 0.07 for v3 and v4), but not significantly. In keyword F1, MAIRA-2 remains
+significantly better than every version of CURE. The corrections improve where CURE places its boxes
+more than what it calls the findings. Finally, measured against the target set before the experiment,
+which was to close the gap in F1 between CURE and MAIRA-2, the result is mixed: the per-study
+difference is no longer significant, but the aggregate F1 of v3 (0.2321) is still below that of
+MAIRA-2 (0.2379), so the aggregate gap is reduced by about 60\% but not closed.
+
+\section{Automated report-generation experiment (exploratory, non-clinical)}
+\label{sec:report-check}
+
 \subsection{Judge protocol}
-% TODO: write this section.
+\label{sec:judge-protocol}
+
+The narrative report check described in Section~\ref{sec:fidelity-check} was run on 20 held-out test
+studies with the findings of CURE~v3. Each report was written by \texttt{gpt-5.4} with the
+application's own prompt and finding list, and a second call to the same model labelled every
+statement of the report as supported, position, unsupported or boilerplate. As stated in
+Chapter~\ref{ch:methods}, this is an automated consistency check between model outputs and not a
+clinical evaluation: no clinician read or labelled the reports, and the judge's own error rate is not
+known.
+
 \subsection{Results}
-% TODO: write this section.
+\label{sec:report-results}
+
+Table~\ref{tab:report-check} summarises the labels.
+
+\begin{table}[t]
+  \centering
+  \small
+  \begin{tabular}{lr}
+    \toprule
+    \textbf{Quantity} & \textbf{Value} \\
+    \midrule
+    Reports                                                 & 20 \\
+    Statements labelled                                     & 130 \\
+    \quad of which boilerplate (headings, disclaimer)       & 60 \\
+    Clinical statements                                     & 70 \\
+    \quad labelled supported / position                     & 67 / 1 \\
+    \quad labelled unsupported                              & 2 (2.9\%) \\
+    Reports with at least one unsupported statement         & 1 of 20 \\
+    Reports ending with the required disclaimer             & 20 of 20 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Result of the automated check of 20 narrative reports. Exploratory and non-clinical: both
+           the reports and the labels are produced by language models.}
+  \label{tab:report-check}
+\end{table}
+
+Of the 70 clinical statements, the judge labelled 2 (2.9\%) as unsupported, both in the same report.
+They express a single change of wording: the input finding ``increased cardiothoracic index'' was
+written as ``cardiac silhouette is enlarged''. Whether this is a fair paraphrase or an added claim is
+not something an automated check can settle, and it is reported as the judge labelled it. Every report
+ended with the required disclaimer.
+
+Within its limits, the result supports a narrow statement: in an exploratory automated check, a
+language-model judge flagged 2 of 70 statements as not supported by the input findings. It says
+nothing about the clinical correctness of the reports, which would depend first of all on the
+correctness of the findings themselves.
+
 \subsection{Representative generated reports}
-% TODO: write this section.
+\label{sec:report-examples}
+
+Three of the 20 reports are reproduced below exactly as generated, with the findings that were given
+to the language model. None of them was reviewed clinically.
+
+\paragraph{Example 1.} Input: one finding, \emph{dorsolumbar scoliosis} (mid zone, midline).
+
+\begin{quote}\small
+FINDINGS\\
+Dorsolumbar scoliosis is present.\\[2pt]
+IMPRESSION\\
+1. Dorsolumbar scoliosis.\\[2pt]
+AI-generated draft --- requires radiologist review.
+\end{quote}
+
+\paragraph{Example 2.} Input: four findings, \emph{chronic changes in lung parenchyma} (mid zone,
+right), \emph{signs of air trapping} twice (mid zone, right and left) and \emph{aortic elongation}
+(mid zone, left). This is the study shown in Figures~\ref{fig:app-detection} and~\ref{fig:app-report}.
+
+\begin{quote}\small
+FINDINGS\\
+Chronic changes in the lung parenchyma are present in the right mid zone. Signs of air trapping are
+present in the bilateral mid zones. Aortic elongation is present.\\[2pt]
+IMPRESSION\\
+1. Chronic changes in the right mid lung parenchyma.\\
+2. Air trapping in the bilateral mid zones.\\
+3. Aortic elongation.\\[2pt]
+AI-generated draft --- requires radiologist review.
+\end{quote}
+
+\paragraph{Example 3.} Input: six findings, \emph{single-chamber pacemaker} (mid zone, left),
+\emph{increased cardiothoracic index} (lower zone, left), \emph{prominent hila of probable vascular
+origin} twice (mid zone, right and left) and \emph{blunting of both costophrenic angles} twice
+(lower zone, right and left). This is the report with the two statements labelled unsupported.
+
+\begin{quote}\small
+FINDINGS\\
+Single-chamber pacemaker is present on the patient's left. Cardiac silhouette is enlarged. Hila are
+prominent bilaterally, of probable vascular origin. Both costophrenic angles are blunted.\\[2pt]
+IMPRESSION\\
+1. Single-chamber pacemaker on the patient's left.\\
+2. Enlarged cardiac silhouette.\\
+3. Bilateral hilar prominence of probable vascular origin.\\
+4. Blunting of both costophrenic angles.\\[2pt]
+AI-generated draft --- requires radiologist review.
+\end{quote}
+
+The examples show the behaviour the prompt asks for. Findings that appear twice, once for each side,
+are merged into one bilateral statement; positions are taken from the boxes (``right mid zone'',
+``bilateral''); no finding is added that is not in the input, apart from the paraphrase discussed
+above; and every report ends with the disclaimer.
 
 \section{Qualitative observations}
-% TODO: write this section.
+\label{sec:qualitative}
+
+Some behaviour is easier to see in individual outputs than in the averages.
+
+\paragraph{Repetition loops.} The loops described in Section~\ref{sec:curve-keywords} typically
+start from normal statements. In one test study, v1 wrote only ``No relevant findings'', while v4
+wrote ``Cardio-mediastinal silhouette within normal limits. Costophrenic sinuses are clear. No other
+relevant findings.'' and then repeated the last sentence for the rest of a 2,845-character report.
+The loops also make the model slower: the mean time per study rose from 4.6\,s for v1 to 8.9\,s for
+v4, because a looping report is much longer to generate.
+
+\paragraph{Broad boxes for diffuse findings.} In the study of Figure~\ref{fig:app-detection}, CURE~v3
+draws one box over each lung for ``signs of air trapping'' and a box over most of the right lung for
+``chronic changes in lung parenchyma''. Findings of this kind are diffuse, and a large box is a
+reasonable way to express them, but it also makes the IoU with a ground-truth box very sensitive to
+how the annotator drew that box.
+
+\paragraph{Failures of the comparator.} MAIRA-2 has its own failure mode: on 10 of the 604 studies
+its output ran past the generation limit in the middle of a grounded phrase
+(Section~\ref{sec:failed-generations}). Handling this correctly was necessary for a fair comparison.
+
+\paragraph{Sensitivity to the training format.} The pilot showed that the details of the training
+targets matter as much as the number of corrections: writing the same corrections in a slightly
+different format from CURE's own output halved the recall of the resulting model
+(Section~\ref{sec:pilot}).

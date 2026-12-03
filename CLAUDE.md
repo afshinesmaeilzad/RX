@@ -260,11 +260,13 @@ micro pooling weights images with many findings.
   back by 308 as recall drops. An oracle at this volume moves the operating
   point, it does not add capability.
 - **Aggregate keyword F1 collapses (0.175 → 0.069 at v4) while per-image
-  keyword F1 rises.** Not a scoring bug: the trained versions write far longer
-  reports (mean 140 → 478 characters) with many more unmatched keywords
-  (FP 1322 → 7446, TP 295 → 331). The oracle adds 770 missed findings, and the
-  model learns to say more. Box metrics are unaffected — the extra sentences
-  mostly carry no box. Worth one paragraph in the write-up.
+  keyword F1 rises.** Not a scoring bug, and not uniformly longer reports
+  (median 130 → 145 chars): a minority of reports fall into a **repetition
+  loop**, one sentence repeated dozens of times. v4: 64 of 604 reports (10.6%)
+  hold 6,209 of 7,446 unmatched keywords (83%); v3: 16 reports. With exact
+  repeats removed (`rescore_offline.py --fix dedup`) keyword F1 is v1 0.176,
+  v2 0.201, v3 0.194, v4 0.190 — every trained version above v1 — and F1@0.5
+  moves < 0.002. Post-hoc; thesis Section 4.4.3 reports it as such.
 
 ### Against MAIRA-2 — the gap closes (`scripts/compare_versions.py`)
 
