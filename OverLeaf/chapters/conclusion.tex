@@ -1,21 +1,165 @@
-%% Chapter 5 -- Conclusion: outline only (titles), to be written.
+%% =====================================================================
+%% Chapter 5 -- Conclusion (first version, for review)
+%% Every number below is taken from Chapter 4; see
+%% cxr_gui/thesis/PROJECT_DOSSIER.md for its source.
+%% =====================================================================
 \chapter{Conclusion}
 \label{ch:conclusion}
 
+This thesis asked whether a grounded chest X-ray report model can be improved with corrections
+to its boxes, and how a new version of such a model can be admitted only after it has been
+tested on data it has never seen. This chapter answers the four research questions, discusses
+the limitations of the work, and outlines directions for future work.
 
 \section{Concluding remarks}
-% TODO: write this section.
+\label{sec:concluding-remarks}
+
+A complete loop was built and run: a review application that captures corrections, an oracle
+reviewer that produces them from ground truth, a server that trains new versions of the CURE
+adapter from them, and an adoption gate that scores every new version on the same 604 held-out
+test studies before it could be served. The four research questions can now be answered.
+
+\paragraph{RQ1: How do CURE and MAIRA-2 compare on held-out data?}
+On the 604 test studies of PadChest-GR, the published CURE adapter is behind MAIRA-2. Its
+aggregate F1@0.5 is 0.2226 against 0.2379, and the paired per-study difference in F1@0.5
+($-0.031$, $p = 0.017$) and in keyword F1 ($-0.056$, $p < 0.001$) both favour MAIRA-2. The
+difference in mean IoU is not significant, so MAIRA-2 finds and names more of the annotated
+findings, while the boxes that each model gets right are of similar quality. This answer
+depends entirely on respecting the official split. The first benchmark of this project, in
+which most studies came from the training split, gave the opposite ranking (0.341 against
+0.245), and CURE's score fell by more than a third once only unseen studies were used. The most
+general lesson of the thesis is therefore about evaluation: when the models being compared were
+trained on the dataset used to compare them, a result means little until it has been measured on
+the held-out split.
+
+\paragraph{RQ2: Can gated continual training on corrections improve CURE?}
+Yes, within the limits of the oracle. All three trained versions passed the adoption gate. The
+versions trained on 150 and 300 corrections improved the per-study F1@0.5 over v1 by about
+$+0.03$ ($p = 0.008$ and $p = 0.003$), a result that holds after a correction for multiple
+comparisons. Every version had a higher precision and a lower hallucination rate than v1. The
+comparison with MAIRA-2 also changed: after 150 corrections the per-study difference in F1@0.5
+was $+0.001$, with a confidence interval from $-0.027$ to $+0.028$ ($p = 0.997$), so CURE was no
+longer significantly different from MAIRA-2 in detection. This is not the same as matching it.
+The aggregate F1 of the best version (0.2321) remains below that of MAIRA-2, which means the
+pre-registered goal of closing the gap was reached only in part, with about 60\% of the aggregate
+gap closed. In addition, MAIRA-2 remained significantly better at naming findings. The
+corrections changed where CURE places its boxes more than what it calls the findings.
+
+\paragraph{RQ3: How does the effect depend on the number of corrections?}
+The effect is not simply ``more is better''. With 50 corrections the model became more cautious:
+it drew far fewer boxes, its hallucination rate fell the most, and its recall dropped, so its F1
+did not improve. Most of the gain in F1 appeared at 150 corrections, and doubling the number to
+300 added nothing further. This pattern follows from the corrections themselves, in which the most
+common edit was the deletion of a box: 40\% of CURE's predicted boxes on the validation split had
+no ground-truth match. The thesis also found a cost that grows with the number of corrections. A
+minority of reports fell into repetition loops, from 1 report out of 604 with 50 corrections to 16
+with 150 and 64 with 300. These loops caused the drop in aggregate keyword F1; when exact repeats
+were removed, every trained version named findings better than v1.
+
+\paragraph{RQ4: Does the narrative report stay within the findings it was given?}
+In the exploratory automated check, a language-model judge labelled 2 of 70 clinical statements
+(2.9\%) as not supported by the input findings, both in one report and both the same change of
+wording. Every report ended with the required disclaimer. This is an automated consistency check
+between model outputs and says nothing about clinical correctness.
+
+\paragraph{Overall.}
+The main contribution of the thesis is a working loop rather than a single number. Corrections can
+be captured in the model's own output format, turned into new versions of an open model on one
+workstation-class GPU, and admitted only after a measured test on held-out data. In this setting the
+loop produced a consistent and statistically supported improvement in precision and per-study
+detection, and brought CURE to the point where it is no longer significantly different from MAIRA-2
+in detection. The work also showed how easily such results can be distorted: by leakage between
+training and evaluation data, by dropping the hardest cases of one model, by a small change in the
+format of the training targets, or by pooling metrics over a few outputs that misbehave.
 
 \section{Limitations}
-% TODO: write this section.
+\label{sec:limitations}
+
 \subsection{Oracle corrections}
-% TODO: write this section.
+\label{sec:limit-oracle}
+
+Every correction used in the experiments was produced by the oracle reviewer and not by a person.
+The oracle sees every error, is perfectly consistent and never makes a mistake of its own. Real
+reviewers would miss some errors, disagree with each other and with the annotators of PadChest-GR,
+and correct some cases only partly. The results are therefore an upper bound on what corrections of
+the same number could achieve. The oracle also corrects towards the annotation style of PadChest-GR,
+so part of the improvement may reflect learning that style, which is also the style the evaluation
+rewards, rather than better recognition of findings.
+
 \subsection{Training protocol}
-% TODO: write this section.
+\label{sec:limit-training}
+
+Each point of the learning curve is a single training run with one random seed, so the variation
+between runs is not known. Only one learning rate and one epoch were used, and no search over these
+settings was made, in line with the decision taken before the experiment to report the first clean
+run rather than tune it. The curve has three points, and its upper end is limited by the 308
+corrections that the validation split can supply. A fourth version trained on all 308 corrections
+was run and gated but is not reported, as explained in Section~\ref{sec:training-config}.
+
+Every version was trained from v1. This isolates the effect of the number of corrections, but it is
+not how a correction loop would run in practice, where each new version would continue from the
+last. Forgetting over several successive rounds of training was therefore not measured.
+
+Finally, the adoption gate checks only box metrics. Version v4 passed the gate even though 64 of its
+604 reports contained repetition loops, because the gate does not look at the text or the length of
+the reports. A gate is only as good as what it measures, and this one did not measure everything that
+matters for a report.
+
 \subsection{Dataset and metrics}
-% TODO: write this section.
+\label{sec:limit-data}
+
+All experiments use one dataset. Both models were trained on PadChest-GR, so even results on its test
+split are measured on data from the same hospital and the same annotation process as the training
+data, and they may not hold on other datasets. Only the frontal image of each study was used, although
+MAIRA-2 can also use a lateral view, a prior study and clinical information, so the comparison does not
+show MAIRA-2 at its full capability.
+
+The metrics have their own limits. The mAP-like score is a surrogate, because neither model gives a
+confidence for its boxes. Keyword F1 depends on text matching against the ground-truth labels and, as
+Section~\ref{sec:curve-keywords} showed, is very sensitive to repeated sentences. IoU is a harsh
+measure for diffuse findings, whose boxes can differ greatly in size while describing the same thing.
+Lastly, 604 studies limit the precision of the comparison: the confidence interval of about $\pm0.03$ on
+the per-study F1 difference is wide compared with the differences being measured.
+
 \subsection{Scope of the report experiment}
-% TODO: write this section.
+\label{sec:limit-report}
+
+The report experiment is exploratory and non-clinical. It covers 20 reports written by one language
+model, and the labels were given by another call to the same model, whose own error rate was not
+measured. It checks only whether the text stays within the findings it was given, not whether the
+findings or the report are clinically correct. No clinical evaluation of the reports was carried out,
+and none is planned as part of this work. The narrative step also sends the list of findings to an
+external service; the image, the file name and the case identifier stay on the workstation, but the
+findings themselves leave it.
 
 \section{Future work}
-% TODO: write this section.
+\label{sec:future-work}
+
+Several directions follow directly from the results and the limitations.
+
+\begin{itemize}
+  \item \textbf{Real box corrections.} The review application already exports corrections in the same
+        format as the oracle. Collecting corrections of boxes and finding names from real reviewers
+        would show how far the results fall below the oracle's upper bound and how much reviewer
+        disagreement matters.
+  \item \textbf{Successive rounds of training.} Training each version from the previous one, over
+        several rounds, would show whether replay is enough to prevent forgetting when the model is
+        updated repeatedly, which is how a correction loop would be used in practice.
+  \item \textbf{A broader adoption gate.} The gate should also check the generated text: the rate of
+        repeated sentences, the length of the reports and the time per study, and the cases that the
+        previous version handled correctly but the new one does not, which has been studied as a goal
+        of its own in model updates~\cite{yan2021pct}.
+  \item \textbf{Preventing repetition.} The repetition loops could be addressed during generation, for
+        example with a penalty on repeated text, or after it, by removing repeated sentences. Their
+        cause in the training data should also be investigated.
+  \item \textbf{More runs and more data.} Several seeds for every point of the learning curve, a
+        larger pool of corrections and evaluation on datasets not used to train either model would make
+        the conclusions more general.
+  \item \textbf{Confidence scores for boxes.} If the model gave a confidence for each box, standard
+        average precision could be computed and the operating point between precision and recall could
+        be chosen explicitly instead of being set by the training data.
+\end{itemize}
+
+The broader conclusion is that improving a deployed model with corrections is possible, but only if
+every change is measured honestly: on held-out data, on all cases, with paired statistics, and with a
+gate that checks everything that matters about the output.
