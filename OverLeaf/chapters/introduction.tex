@@ -37,7 +37,7 @@ anatomy, including normal anatomy, to reduce hallucinated abnormalities. Both mo
 were trained on the grounded bilingual dataset PadChest-GR~\cite{castro2024padchestgr}.
 
 However, the models are very different from a technical perspective. MAIRA-2 is a large
-model whereas CURE is a small number of adapter weights on a public model. This means
+model whereas CURE is an adapter on a public model, much smaller than the full model. This means
 that CURE can be further trained on just one workstation class GPU. This means it can
 be version controlled. This is what allows a correction loop. However, this can be
 risky as the model may forget what it learned before and suffer from catastrophic
@@ -119,8 +119,8 @@ The main contributions of this thesis are:
         adapter versions (Sections~\ref{sec:app} and~\ref{sec:server}).
   \item \textbf{A gated continual learning loop.} New adapter versions were trained
         using corrections and replay examples from the training split. Each new version
-        must pass an adoption gate using regression tolerances and a paired bootstrap
-        test on the held out test set before it can be used
+        must pass an adoption gate on the held out test set, based on regression
+        tolerances and reported with a paired bootstrap test, before it can be used
         (Sections~\ref{sec:training} and~\ref{sec:gate}).
   \item \textbf{Learning curve.} All versions trained with 50, 150 and 300 oracle
         corrections passed the adoption gate. Every version had a higher precision and a

@@ -7,9 +7,9 @@
 %% Compile: pdflatex main -> bibtex main -> pdflatex main -> pdflatex main
 %%          (Overleaf does this automatically)
 %%
-%% Status: Chapter 1 complete (author's rewrite); Chapters 2-5 first
-%% versions, for review; Appendices A-B first versions; the abstract and
-%% acknowledgements are still to be written.
+%% Status: complete draft. Chapter 1 is the author's rewrite; the abstract,
+%% Chapters 2-5 and the appendices are drafts to be revised by the author. The
+%% acknowledgements need the author's personal additions (see the comments).
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %%  - master  : Master's thesis title page
 %%  - english : English labels and headings (Contents, Chapter, Abstract, ...)
@@ -44,14 +44,46 @@
 % \dedication{To my family}
 
 \begin{acknowledgments}
-% TODO: acknowledgements (write last).
-\emph{To be written.}
+%% Personalise this text: add the people, groups and moments that matter to you.
+I would like to thank my supervisor, Prof.~Arianna Mencattini, for her guidance and
+support throughout this work.
+
+I am grateful to the authors of PadChest-GR, CURE, MedGemma and MAIRA-2 for making
+their data and models openly available, which made this thesis possible.
+
+Finally, I thank my family and friends for their constant support during my studies.
+
+%% If your university requires a statement on the use of AI tools, a short one could
+%% read (adapt it to what you actually used, and to the rules):
+%% ``AI assistance (Claude, Anthropic) was used for software development, data
+%% analysis scripts and for drafting and editing parts of the text. All experiments,
+%% results and conclusions were checked by the author, who takes responsibility for
+%% the content of this thesis.''
 \end{acknowledgments}
 
 \begin{abstract}
-% TODO: abstract, 150--300 words (write last). Source:
-% cxr_gui/thesis/PROJECT_DOSSIER.md, Section 1.
-\emph{To be written.}
+Grounded report generation models for chest radiographs describe each finding in text and
+mark its location with a bounding box. When such a model makes a mistake, the mistake can be
+corrected directly on the image. This thesis studies whether these corrections can be used
+to improve the model, and how a new version can be admitted only after it has been tested on
+data it has never seen.
+
+The work uses CURE, a low-rank adapter on the open medical vision-language model MedGemma,
+and compares it with MAIRA-2 on the PadChest-GR dataset. A first benchmark that ignored the
+official data split, with 64\% of its studies taken from the training data, made CURE appear
+clearly better. On all 604 held-out test studies the ranking reversed: CURE reached an F1 of
+0.223 at IoU~0.5 against 0.238 for MAIRA-2, a significant per-study difference ($p = 0.017$).
+
+A desktop review application, a training server and an adoption gate were built and run end to
+end. Corrections were produced by an oracle reviewer from the ground truth of the validation
+split. Versions trained on 50, 150 and 300 corrections, mixed with replay examples, all passed
+the gate. Every version had a higher precision and a lower rate of hallucinated boxes than the
+original model. After 150 corrections the per-study difference in F1 between CURE and MAIRA-2
+was no longer significant ($p = 0.997$), although the aggregate gap was closed only in part. A
+minority of reports fell into repetition loops, which explained a drop in keyword scores. An
+exploratory automated check of the narrative report step flagged 2 of 70 statements. The
+corrections are an upper bound on what real reviewers could provide, and all results come from
+a single dataset.
 \end{abstract}
 
 \tableofcontents
