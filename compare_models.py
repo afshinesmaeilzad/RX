@@ -64,7 +64,7 @@ import time
 import traceback
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 import cv2
 import matplotlib
@@ -395,11 +395,20 @@ def findings_to_report_text(findings: list[dict[str, Any]], box_format: str) -> 
 def greedy_match_boxes(
     pred_boxes: list[list[float]],
     gt_boxes: list[list[float]],
+    allowed: Callable[[int, int], bool] | None = None,
 ) -> list[tuple[int, int, float]]:
-    """Greedy one-to-one matching by descending IoU. Returns (pred_idx, gt_idx, iou)."""
+    """Greedy one-to-one matching by descending IoU. Returns (pred_idx, gt_idx, iou).
+
+    `allowed(pred_idx, gt_idx)` restricts which pairs may be matched at all. It
+    is None for every published number (class-agnostic matching); the
+    label-aware variant passes a name check here so that both variants share
+    this one matcher.
+    """
     candidates: list[tuple[float, int, int]] = []
     for i, pb in enumerate(pred_boxes):
         for j, gb in enumerate(gt_boxes):
+            if allowed is not None and not allowed(i, j):
+                continue
             iou = iou_xyxy(pb, gb)
             if iou > 0:
                 candidates.append((iou, i, j))

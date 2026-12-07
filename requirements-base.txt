@@ -14,6 +14,9 @@ safetensors>=0.4.0
 sentencepiece>=0.1.99
 protobuf>=3.20
 pillow>=10.0
-opencv-python-headless>=4.8
+# Pinned: 4.12.0's INTER_CUBIC resize differs in the last bit from 4.10/4.11/4.13/4.14/5.1,
+# which is enough to change 7 of 20 greedy-decoded reports. Every stored run used 4.12.0;
+# with any other release the gate cannot reproduce its own baseline (checked 2026-12-07).
+opencv-python-headless==4.12.0.88
 matplotlib>=3.7
 numpy>=2.0

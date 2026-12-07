@@ -223,6 +223,9 @@ def start_training(
     max_corrections: int | None = Body(default=None, embed=True),
     parent_version: str | None = Body(default=None, embed=True),
     seed: int = Body(default=0, embed=True),
+    order_seed: int | None = Body(default=None, embed=True),
+    replay_only: bool = Body(default=False, embed=True),
+    n_replay: int | None = Body(default=None, embed=True),
 ) -> dict[str, Any]:
     """Continue the active adapter on the pending corrections.
 
@@ -244,13 +247,15 @@ def start_training(
             include_all=include_all, force=force or dry_run, dry_run=dry_run,
             max_corrections=max_corrections, parent_version=parent_version,
             seed=seed, job_id=record["job_id"],
+            order_seed=order_seed, replay_only=replay_only, n_replay=n_replay,
         )
 
     try:
         return jobs.submit("train", {
             "epochs": epochs, "lr": lr, "dry_run": dry_run,
             "max_corrections": max_corrections, "parent_version": parent_version,
-            "seed": seed,
+            "seed": seed, "order_seed": order_seed, "replay_only": replay_only,
+            "n_replay": n_replay,
         }, work)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

@@ -146,12 +146,26 @@ def select_corrections(rows: list[dict[str, Any]], limit: int | None,
 
 
 def build_training_set(rows: list[dict[str, Any]], replay_ratio: float,
-                       seed: int = 0) -> list[dict[str, Any]]:
+                       seed: int = 0, *, n_replay: int | None = None,
+                       order_seed: int | None = None) -> list[dict[str, Any]]:
+    """Corrections plus replay, mixed.
+
+    `seed` decides *which* examples are used (the replay sample here, the
+    corrections in `select_corrections`). `order_seed` decides only the order
+    they are presented in; left at None it is `seed`, which is how v2-v5 were
+    built. A repeat run that should differ from v3 in nothing but training
+    randomness therefore keeps `seed` and changes `order_seed`.
+
+    `n_replay` overrides the replay count, which is otherwise
+    corrections x ratio. With no rows and `n_replay` set this is the
+    replay-only control: the same number of steps, no corrections.
+    """
     corrections = [{**r, "origin": "correction"} for r in rows]
     exclude = {Path(r.get("image_path", "")).name for r in corrections}
-    replay = replay_examples(round(len(corrections) * replay_ratio), exclude, seed)
+    count = round(len(corrections) * replay_ratio) if n_replay is None else n_replay
+    replay = replay_examples(count, exclude, seed)
     mixed = corrections + replay
-    random.Random(seed).shuffle(mixed)
+    random.Random(seed if order_seed is None else order_seed).shuffle(mixed)
     return mixed
 
 
@@ -387,24 +401,44 @@ def train(log: Callable[[str], None], *, epochs: int = 1, lr: float = 2e-5,
           replay_ratio: float | None = None, include_all: bool = False,
           force: bool = False, dry_run: bool = False,
           max_corrections: int | None = None, parent_version: str | None = None,
-          seed: int = 0, job_id: str | None = None) -> dict[str, Any]:
+          seed: int = 0, job_id: str | None = None,
+          order_seed: int | None = None, replay_only: bool = False,
+          n_replay: int | None = None) -> dict[str, Any]:
     """Continue an adapter version on corrections. Returns a receipt.
 
     For a learning curve, train every point from the same parent
     (`parent_version="v1"`) with `max_corrections` set: chaining v3 off v2 would
     make "300 corrections" secretly mean 150 + 300.
+
+    Two controls, both off by default so v2-v5 stay reproducible:
+
+    * `order_seed` — same corrections and same replay as `seed` selects, but a
+      different presentation order and dropout stream. Measures how much one
+      run varies from training randomness alone.
+    * `replay_only` with `n_replay` — no corrections at all, `n_replay` replay
+      examples from the same seeded pool. Same number of steps as the run it
+      is compared with; answers "is it the corrections, or just more training?"
     """
     replay_ratio = config.REPLAY_RATIO if replay_ratio is None else replay_ratio
 
-    rows = dataset.training_rows(include_all=include_all)
-    rows = select_corrections(rows, max_corrections, seed)
-    if len(rows) < config.MIN_NEW_EXAMPLES and not force:
-        raise RuntimeError(
-            f"{len(rows)} corrected case(s); the threshold is "
-            f"{config.MIN_NEW_EXAMPLES}. Collect more, or pass force=true."
-        )
-    if not rows:
-        raise RuntimeError("no corrections to train on")
+    if replay_only:
+        if not n_replay or n_replay <= 0:
+            raise ValueError("replay_only needs n_replay > 0")
+        rows: list[dict[str, Any]] = []
+    else:
+        if n_replay is not None:
+            raise ValueError("n_replay is only for replay_only runs")
+        rows = dataset.training_rows(include_all=include_all)
+        rows = select_corrections(rows, max_corrections, seed)
+        if len(rows) < config.MIN_NEW_EXAMPLES and not force:
+            raise RuntimeError(
+                f"{len(rows)} corrected case(s); the threshold is "
+                f"{config.MIN_NEW_EXAMPLES}. Collect more, or pass force=true."
+            )
+        if not rows:
+            raise RuntimeError("no corrections to train on")
+    kind = ("replay_only_control" if replay_only
+            else "order_seed_repeat" if order_seed is not None else "corrections")
 
     parent = registry.get(parent_version) if parent_version else registry.active()
     if parent is None:
@@ -413,10 +447,12 @@ def train(log: Callable[[str], None], *, epochs: int = 1, lr: float = 2e-5,
     out_dir = config.ADAPTERS_DIR / name
     log(f"continuing adapter {parent.version} -> {name}")
 
-    examples = build_training_set(rows, replay_ratio, seed)
+    examples = build_training_set(rows, replay_ratio, seed,
+                                  n_replay=n_replay if replay_only else None,
+                                  order_seed=order_seed)
     n_replay = sum(1 for e in examples if e["origin"] == "replay")
     log(f"{len(rows)} correction(s) + {n_replay} replay (train split) = "
-        f"{len(examples)} example(s)")
+        f"{len(examples)} example(s)  [{kind}, seed={seed}, order_seed={order_seed}]")
 
     if dry_run:
         log("dry run — no model loaded, no weights written")
@@ -424,14 +460,17 @@ def train(log: Callable[[str], None], *, epochs: int = 1, lr: float = 2e-5,
             "dry_run": True,
             "parent": parent.version,
             "would_create": name,
+            "kind": kind,
             "corrections": len(rows),
             "replay": n_replay,
             "examples": len(examples),
             "case_ids": [r["case_id"] for r in rows],
+            "example_ids": [e["case_id"] for e in examples],
         }
 
-    stats = _run_training(log, examples, parent, out_dir,
-                          epochs=epochs, lr=lr, seed=seed)
+    stats = _run_training(log, examples, parent, out_dir, epochs=epochs, lr=lr,
+                          seed=seed if order_seed is None else order_seed,
+                          torch_seed=order_seed)
 
     version = Version(
         version=name,
@@ -443,10 +482,12 @@ def train(log: Callable[[str], None], *, epochs: int = 1, lr: float = 2e-5,
         metrics={
             "case_ids": [r["case_id"] for r in rows],
             "training": {**stats, "lr": lr, "epochs": epochs, "seed": seed,
+                         "order_seed": order_seed, "kind": kind,
                          "replay_ratio": replay_ratio},
         },
-        notes=(f"continued from {parent.version} on {len(rows)} corrections; "
-               f"lr={lr}, epochs={epochs}, seed={seed}"),
+        notes=(f"{kind}: continued from {parent.version} on {len(rows)} corrections "
+               f"+ {n_replay} replay; lr={lr}, epochs={epochs}, seed={seed}, "
+               f"order_seed={order_seed}"),
     )
     registry.register(version)
     log(f"saved {name} -> {out_dir}")
@@ -454,9 +495,15 @@ def train(log: Callable[[str], None], *, epochs: int = 1, lr: float = 2e-5,
 
 
 def _run_training(log, examples: list[dict[str, Any]], parent: Version,
-                  out_dir: Path, *, epochs: int, lr: float, seed: int) -> dict[str, Any]:
+                  out_dir: Path, *, epochs: int, lr: float, seed: int,
+                  torch_seed: int | None = None) -> dict[str, Any]:
     """The fine-tune itself. Needs a 48 GB GPU; never run on the review laptop."""
     import torch
+
+    # v2-v5 never seeded torch, so their LoRA dropout stream is whatever the
+    # process started with. Only a run that asks for an order seed pins it.
+    if torch_seed is not None:
+        torch.manual_seed(torch_seed)
 
     model, processor, trainable, n_params = _load_trainable(log, parent)
     optimizer = torch.optim.AdamW(trainable, lr=lr, weight_decay=0.0)
