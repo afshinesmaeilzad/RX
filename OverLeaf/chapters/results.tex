@@ -37,7 +37,7 @@ in a 48\,GB variant (the standard card has 24\,GB; the machine reported 49,140\,
 peaked at about 37\,GB). Both models were run in bfloat16 precision. Because the two models need incompatible
 versions of the Hugging Face \texttt{transformers} library, each ran in its own Python
 environment: CURE with \texttt{transformers}~4.55.4 and \texttt{peft}~0.17.1, and MAIRA-2 with
-\texttt{transformers}~4.51.3, both on PyTorch~2.11.0 with CUDA~12.8.
+\texttt{transformers}~4.51.3. Both environments use PyTorch 2.11.0 with CUDA~12.8.
 Table~\ref{tab:runtimes} gives the time taken by each stage.
 
 \begin{table}[t]
