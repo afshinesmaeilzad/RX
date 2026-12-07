@@ -215,6 +215,70 @@ needs the model.
 
 ---
 
+## Revision of 2026-12-07 — read this before quoting v3 or v4
+
+The September curve below is **single runs**. In December the 150- and
+300-correction runs were repeated on identical data and a replay-only control
+was added (second rented 4090 48 GB; record in
+`cxr_gui/outputs/cl_oracle_run_2026-09-17/seeds_and_control/` and
+`logs/revision_2026-12-07/`; thesis Section 4.4.5). All on the 604 test studies:
+
+| run | what | F1@0.5 | prec. | recall | halluc | boxes | looping reports | gate | per-study ΔF1 vs v1 |
+|---|---|---|---|---|---|---|---|---|---|
+| v1 | published adapter | 0.2226 | 0.246 | 0.203 | 0.754 | 1255 | 0 | — | — |
+| v3 | 150 corr., September | 0.2321 | 0.271 | 0.203 | 0.729 | 1142 | 16 | pass | +0.031, p=0.008 |
+| v9 | v3's call repeated unchanged | 0.2197 | 0.262 | 0.189 | 0.738 | 1101 | 19 | pass | +0.013, p=0.278 |
+| v6 | same data, `order_seed` 1 | 0.2113 | 0.240 | 0.189 | 0.760 | 1196 | 26 | **fail** | +0.016, p=0.196 |
+| v7 | same data, `order_seed` 2 | 0.2191 | 0.275 | 0.182 | 0.725 | 1008 | 29 | pass | +0.015, p=0.233 |
+| v4 | 300 corr., September | 0.2318 | 0.260 | 0.209 | 0.740 | 1223 | 64 | pass | +0.032, p=0.003 |
+| v10 | same data, `order_seed` 1 | 0.2071 | 0.238 | 0.183 | 0.762 | 1173 | 82 | **fail** | +0.016, p=0.175 |
+| v11 | same data, `order_seed` 2 | 0.2338 | 0.294 | 0.194 | 0.706 | 1002 | 70 | pass | +0.028, p=0.015 |
+| v8 | **control**: 600 replay, 0 corrections | 0.2212 | 0.224 | 0.218 | 0.776 | 1481 | 0 | **fail** | +0.022, p=0.058 |
+
+Mean ± SD: 150 corrections 0.2205 ± 0.0086 (4 runs), 300 corrections
+0.2243 ± 0.0149 (3 runs), all seven 0.2221 ± 0.0107 — **the F1 of v1**.
+
+**What this changes — these override the September "what to claim" below.**
+
+- **The F1 gain of v3/v4 did not repeat.** Run-to-run SD on identical data
+  (0.009–0.015) is larger than any difference between curve points. Per-study
+  ΔF1 vs v1 is positive in all seven runs, significant in three; with Bonferroni
+  over the ten comparisons with v1 (0.005) only v4 survives.
+- **The per-study gains are not due to the corrections.** The replay-only
+  control has the same gains in F1, IoU (+0.047) and keyword F1 (+0.033) and is
+  not distinguishable from v3 (p=0.449) or v4 (p=0.404).
+- **What the corrections do, repeatably:** fewer boxes in all seven runs;
+  higher precision in five of seven (mean 0.263 vs 0.224 for the control, which
+  draws *more* boxes); and repetition loops, the one clear dose effect
+  (16–29 at 150, 64–82 at 300, 0 in the control).
+- **MAIRA-2:** no trained run, and not the control either, is significantly
+  different in per-study F1 (p 0.18–0.997), but four of five repeats sit at
+  about −0.016. Never present v3's +0.001 as the result; it was the most
+  favourable run.
+- **The gate rejected 3 of 10 versions** (v6, v10, v8). Its tolerances (0.005)
+  are below run-to-run noise, so a single verdict is partly chance; and it
+  still cannot see loops (v4 and v11 passed with 64 and 70).
+- **v9 vs v3** differ only in unseeded dropout, yet 133/604 reports are
+  identical and per-study F1 differs significantly (−0.018, p=0.018). The
+  original runs are not exactly reproducible.
+
+**Rules that came out of the revision.**
+
+- `seed` in `/train` selects *which* corrections and replay examples are used.
+  A repeat must keep `seed: 0` and vary **`order_seed`** (new order + seeded
+  torch RNG). `replay_only: true` + `n_replay` gives the control.
+- **Scoring parity needs `opencv-python-headless==4.12.0.88`** (pinned in
+  `requirements-base.txt`). Other OpenCV releases resize differently in the
+  last bit and, with greedy decoding, changed 7 of 20 reports. With the pin,
+  v1 reproduced 20/20 and the stored v3 adapter 40/40 September reports. Check
+  parity of v1 *and* a trained adapter before trusting any score on a new box.
+- New scripts: `scripts/seed_summary.py` (table, mean ± SD, looping reports),
+  `scripts/rescore_variants.py` (label-aware F1, subset re-scoring). The exact
+  commands are in `logs/revision_2026-12-07/analyse.sh`.
+- Weights kept on the review Mac in `~/cxr_models/rx_adapters/`: v3, v6, v8,
+  v10, v11.
+- Timings on the second box: training 0.94 s/step; gates 35–60 min.
+
 ## Where we are (2026-09-17) — the loop has been run end to end
 
 **For the whole project in one document — data, system, methods, every result,
@@ -244,7 +308,8 @@ for IoU, F1@0.5 and keyword F1 (v3: IoU +0.038 [0.020, 0.057], F1 +0.031
 [0.008, 0.056]). The aggregate moves much less than the per-image mean, because
 micro pooling weights images with many findings.
 
-**What to claim.**
+**What to claim** *(September wording; where it conflicts with the
+2026-12-07 revision above, the revision wins).*
 
 - **The loop works and the gate works.** Corrections → training → an adoption
   gate on held-out data, with every candidate measured before it can be served.
@@ -283,7 +348,8 @@ Output: `cxr_gui/outputs/cl_oracle_run_2026-09-17/vs_maira2.{md,json}`.
 | v4 | +0.001 [−0.025, +0.028] | 0.938 | +0.019 [−0.001, +0.041] | 0.068 | −0.030 [−0.051, −0.010] | **0.006** |
 | v5 | −0.005 [−0.029, +0.019] | 0.671 | +0.016 [−0.006, +0.037] | 0.146 | −0.013 [−0.036, +0.008] | 0.221 |
 
-**This is the thesis's central quantitative result — state it exactly.**
+**This was presented as the central result in September. It describes single
+runs and did not repeat (revision above) — quote it only with that caveat.**
 
 - v1 is significantly behind MAIRA-2 on detection F1 (p=0.017). After 150
   oracle corrections (v3) **the difference is no longer significant** (+0.001,

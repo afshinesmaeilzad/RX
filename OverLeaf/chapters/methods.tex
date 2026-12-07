@@ -22,6 +22,14 @@ current one. A set of evaluation scripts scores the models and compares them.
 Figure~\ref{fig:pipeline} shows how the official split of the dataset is used by each
 part.
 
+The application has one further, optional step. Once the findings have been reviewed, it can
+turn them into a narrative draft, a readable report written in full sentences, with a
+general-purpose language model (\texttt{gpt-5.4}, accessed through the OpenAI API). Only the
+list of findings is sent, never the image (Section~\ref{sec:privacy}), and the model is told to
+write nothing that is not in that list (Section~\ref{sec:narrative}). This step sits outside the
+correction loop: the narrative text is not used for training, for the adoption gate or for any
+of the detection metrics.
+
 \begin{figure}[t]
   \centering
   \includegraphics[width=\textwidth]{figures/fig_pipeline.pdf}
@@ -39,7 +47,9 @@ on the held-out test studies (Section~\ref{sec:baseline}). Second, CURE is run o
 validation studies and the oracle reviewer turns its mistakes into corrections
 (Section~\ref{sec:oracle}). Third, new versions of the CURE adapter are trained from those
 corrections (Section~\ref{sec:training}) and each one is tested by the adoption gate on the
-same test studies (Section~\ref{sec:gate}).
+same test studies (Section~\ref{sec:gate}). Finally, an exploratory, non-clinical automated check
+asks whether the narrative drafts stay within the findings they were given
+(Section~\ref{sec:fidelity-check}).
 
 \section{Dataset}
 \label{sec:dataset}
@@ -52,6 +62,14 @@ taken from the \texttt{split} column of the dataset's master table. Only studies
 at least one ground-truth box can be used to score box predictions, so every evaluation
 set in this thesis is restricted to those studies. Table~\ref{tab:splits} shows the size
 of each split and how it is used.
+
+Although each finding is provided in both Spanish and English, only the English version is
+used: for the reference text in the evaluation, for the oracle corrections and for the replay
+targets. Both models write their reports in English, so the references and the training
+targets have to be in the same language as the output. The Spanish text is not read at any
+stage. The box metrics do not depend on the language at all, and the keyword matching uses
+the finding labels, which are English terms, falling back to the English sentence only when a
+finding has no label.
 
 \begin{table}[t]
   \centering
@@ -111,7 +129,8 @@ studies to about 0.18 on unseen studies, while MAIRA-2 stays between 0.22 and 0.
 decisions follow from this. Only the test split is used to compare models, and the
 validation split, on which CURE behaves almost exactly as on the test split, is used as the
 source of corrections. The test results on 42 studies were only a warning; the full
-comparison on all 604 held-out studies is given in Section~\ref{sec:baseline}.
+comparison on all 604 held-out studies, where CURE reaches 0.223 and MAIRA-2 0.238, is given in
+Section~\ref{sec:baseline}.
 
 \subsection{Image preprocessing}
 \label{sec:preprocessing}
@@ -163,13 +182,14 @@ model again. The analysis starts when the reviewer presses \emph{Run analysis}. 
 run of a session the model weights must be loaded, which takes some seconds, so an animation
 is shown over the image while the model is working.
 
-\begin{figure}[t]
+\begin{figure}[!htb]
   \centering
   \includegraphics[width=\textwidth]{figures/fig_app_case.jpg}
   \caption{Step 1 (Case): a held-out PadChest-GR test study loaded and ready to analyse.}
   \label{fig:app-case}
 \end{figure}
 
+\FloatBarrier
 \subsection{Step 2 --- Model findings and localisation}
 \label{sec:app-step2}
 
@@ -180,7 +200,7 @@ coordinates, including findings the model named without a box, which are marked 
 localised. The raw text produced by the model can be opened as well. The reviewer can accept
 the result as it is or continue to the correction step.
 
-\begin{figure}[t]
+\begin{figure}[!htb]
   \centering
   \includegraphics[width=\textwidth]{figures/fig_app_detection.jpg}
   \caption{Step 2 (Findings): CURE's grounded findings drawn on the image, with the list of
@@ -189,6 +209,7 @@ the result as it is or continue to the correction step.
   \label{fig:app-detection}
 \end{figure}
 
+\FloatBarrier
 \subsection{Step 3 --- Correction tools}
 \label{sec:app-step3}
 
@@ -199,7 +220,7 @@ also be edited through a form with its label, category and coordinates. A free-t
 be saved with the case to record the reason for a change. When the reviewer presses
 \emph{Save corrections}, the case is written to the case store on the workstation.
 
-\begin{figure}[t]
+\begin{figure}[!htb]
   \centering
   \includegraphics[width=\textwidth]{figures/fig_app_correction.jpg}
   \caption{Step 3 (Correction): box editing tools (select, add, pan, duplicate, delete), the
@@ -208,6 +229,7 @@ be saved with the case to record the reason for a change. When the reviewer pres
   \label{fig:app-correction}
 \end{figure}
 
+\FloatBarrier
 \subsection{Step 4 --- Narrative report}
 \label{sec:app-step4}
 
@@ -218,7 +240,7 @@ report, plain language for a patient, or an annotated version for teaching. The 
 copied or saved as a text file. How the draft is generated and what is sent to the language
 model is described in Section~\ref{sec:narrative}.
 
-\begin{figure}[t]
+\begin{figure}[!htb]
   \centering
   \includegraphics[width=\textwidth]{figures/fig_app_report.jpg}
   \caption{Step 4 (Report): a narrative draft generated from the included findings, with the
@@ -228,6 +250,7 @@ model is described in Section~\ref{sec:narrative}.
   \label{fig:app-report}
 \end{figure}
 
+\FloatBarrier
 \subsection{Correction capture and export format}
 \label{sec:export}
 
@@ -410,6 +433,16 @@ model's chat template: the user turn contains the image and the prompt, and the 
 contains the target report. The loss is computed only on the target report, which ends with the
 end-of-turn token; the prompt and the 256 image tokens are masked out.
 
+Masking the image tokens means that the model is not asked to predict them; it does not mean
+that the image plays no part in training. The adapter inherited from CURE places LoRA matrices
+on the attention and feed-forward layers of the language decoder and also on those of the SigLIP
+vision encoder (Section~\ref{sec:bg-encoder}); only the connector between the two is left
+unadapted. To predict the corrected coordinates of a box, the decoder has to attend to the image
+tokens, so the gradient of the loss on the report flows back through the image tokens into the
+LoRA matrices of the encoder as well. A correction therefore changes both how the image is
+encoded and how the encoded image is turned into text, while the base weights of MedGemma stay
+frozen.
+
 \begin{table}[t]
   \centering
   \small
@@ -418,14 +451,14 @@ end-of-turn token; the prompt and the 256 image tokens are masked out.
     \textbf{Setting} & \textbf{Value} \\
     \midrule
     Base model and starting adapter & MedGemma 4B with the published CURE adapter (version v1) \\
-    Adapter                         & LoRA, $r=16$, $\alpha=32$, dropout 0.05; embedding and output layers also trained \\
-    Trainable parameters            & 1,381,002,752, kept in 32-bit precision; forward pass in bfloat16 \\
+    Adapter                         & LoRA, $r=16$, $\alpha=32$, dropout 0.05, on the attention and feed-forward layers of both the vision encoder and the language decoder; embedding and output layers also trained \\
+    Trainable parameters            & 1,381,002,752: 38.5\,M in the LoRA matrices and 1.34\,B in the embedding and output layers; kept in 32-bit precision, forward pass in bfloat16 \\
     Optimiser                       & AdamW, learning rate $2\times10^{-5}$, no weight decay, gradient norm clipped at 1.0 \\
     Batch size and epochs           & batch size 1, one epoch, gradient checkpointing \\
     Replay                          & 3 replay examples per correction (Section~\ref{sec:replay}) \\
     Loss                            & next-token cross-entropy on the target report only \\
     Starting point                  & every version trained from v1, on nested subsets of the corrections \\
-    Hardware                        & one NVIDIA RTX 4090 with 48\,GB; peak memory about 37\,GB \\
+    Hardware                        & one NVIDIA RTX 4090 in a 48\,GB variant; peak memory about 37\,GB \\
     \bottomrule
   \end{tabular}
   \caption{Training configuration of the continual-learning runs.}
@@ -442,9 +475,30 @@ Three versions were trained for the learning curve, on 50, 150 and 300 correctio
 150, 450 and 900 replay examples and 200, 600 and 1,200 training steps. The subsets are nested:
 the 50 corrections are part of the 150, which are part of the 300. Every version starts from~v1
 rather than from the previous version, so that ``300 corrections'' never secretly means 150 and
-then 300. A fourth version trained on all 308 available corrections was also run and gated; it
-is not reported, because 300 and 308 corrections are nearly the same data. Its full record is
-kept with the other results (Appendix~\ref{app:provenance}).
+then 300.
+
+At the end, a fourth version, v5, was trained on all 308 corrections, that is, on every
+validation study with ground-truth boxes, the most the validation split can supply. It is not a
+new point on the curve, because its training data is almost identical to that of v4: the 300
+corrections of v4 are part of the 308, and since the replay pool is shuffled with the same seed,
+the 900 replay examples of v4 are part of the 924 of v5. v5 therefore trains on the same 1,200
+examples as v4 plus 32 more. When the size of the training set changes, however, the order in
+which the examples are presented is shuffled again, so v5 sees them in a completely different
+order. v5 is used as a check on how repeatable a single training run is
+(Section~\ref{sec:curve-repeat}).
+
+After these results had been examined, six further runs were made in a second session to measure
+the variation between training runs and to separate the effect of the corrections from that of
+further training (Section~\ref{sec:curve-seeds}). Three of them repeat the 150-correction run on
+exactly the same 600 examples as v3. One (v9) repeats the original call unchanged; the dropout
+masks were not seeded in the original runs, so this run differs from v3 only in them. The other
+two (v6 and v7) keep the same examples but shuffle them into a new order, with the dropout seeded
+by the same order seed (1 and 2). Two runs (v10 and v11) repeat the 300-correction run of v4 in
+the same way, on the same 1,200 examples in two new orders. The last run (v8) is a replay-only
+control. It uses no corrections and 600 replay examples, namely the 450 that v3 used and the next
+150 from the same shuffled pool, so that it takes the same 600 steps as v3 with the same
+settings. Every one of these runs starts from v1 and is scored by the adoption gate like the
+earlier versions.
 
 \subsection{Trainer verification}
 \label{sec:trainer-verification}
@@ -467,10 +521,21 @@ Each new version is run on the 604 test studies of the evaluation set and compar
 the same studies. The decision is based on three aggregate metrics. A version fails the gate if
 its mean IoU or its F1 at IoU $\ge$ 0.5 is more than 0.005 below that of v1, or if its
 hallucination rate is more than 0.010 above that of v1. Otherwise it passes. The tolerances
-allow for small changes that are within the noise of the evaluation, while catching a version
-that is clearly worse on any of the three. The verdict is stored with the version in the
-registry, and the server uses it when a promotion is requested
-(Section~\ref{sec:versioning}).
+were fixed before the experiment as a deliberately strict choice. They are smaller than both the
+sampling uncertainty of the test set (a 95\% interval of about $\pm 0.03$ on the per-study
+difference in F1, Section~\ref{sec:significance}) and the variation between training runs on the
+same data (a standard deviation of 0.009 to 0.015 in F1, Section~\ref{sec:curve-seeds}). A version
+therefore fails if its aggregate metrics drop by more than a small, fixed margin; the tolerances
+were not derived from an estimate of the noise, and a gate this strict can also reject a run that
+is merely unlucky. The verdict is stored with the version in the registry, and the server uses it when
+a promotion is requested (Section~\ref{sec:versioning}).
+
+In this thesis the adoption gate and the final evaluation use the same 604 test studies. This is
+acceptable here only because no version was promoted, no setting was tuned on the gate results,
+and every version was trained from v1 with settings fixed before the full run. In a deployed loop
+the gate would be consulted repeatedly, and repeated decisions on the same studies would gradually
+turn the test split into a validation split. A deployment should therefore keep a separate gate
+set and reserve an untouched test set for occasional, final reporting.
 
 \subsection{Paired significance procedure}
 \label{sec:gate-significance}

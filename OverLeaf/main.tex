@@ -39,6 +39,9 @@
 \usepackage{array}
 \newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
 
+% \FloatBarrier keeps each screenshot of the review application inside its own step
+\usepackage{placeins}
+
 \begin{document}
 
 \maketitle
@@ -80,14 +83,17 @@ clearly better. On all 604 held-out test studies the ranking reversed: CURE reac
 
 A desktop review application, a training server and an adoption gate were built and run end to
 end. Corrections were produced by an oracle reviewer from the ground truth of the validation
-split. Versions trained on 50, 150 and 300 corrections, mixed with replay examples, all passed
-the gate. Every version had a higher precision and a lower rate of hallucinated boxes than the
-original model. After 150 corrections the per-study difference in F1 between CURE and MAIRA-2
-was no longer significant ($p = 0.997$), although the aggregate gap was closed only in part. A
-minority of reports fell into repetition loops, which explained a drop in keyword scores. An
-exploratory automated check of the narrative report step flagged 2 of 70 statements. The
-corrections are an upper bound on what real reviewers could provide, and all results come from
-a single dataset.
+split. Versions trained on 50, 150 and 300 corrections, mixed with replay examples, passed the
+gate, and in these first runs the per-study difference in F1 between CURE and MAIRA-2 was no
+longer significant. When the runs with 150 and 300 corrections were repeated on the same data,
+this gain was not reliable: over seven runs the F1 was $0.222 \pm 0.011$, the same as for the
+original model, and the gate rejected two of the five repeats. A control trained on replay
+examples alone, without corrections, gave the same per-study gains. What the corrections added
+in every run was a model that drew fewer boxes, with a higher precision in most runs, and
+repetition loops in a minority of reports, which grew with the number of corrections and which
+the gate could not detect. An exploratory automated check of the narrative report step flagged
+2 of 70 statements. The corrections come from an oracle and not from real reviewers, and all
+results come from a single dataset.
 \end{abstract}
 
 \tableofcontents

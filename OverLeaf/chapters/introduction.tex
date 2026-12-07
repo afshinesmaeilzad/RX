@@ -8,28 +8,27 @@
 
 The automatic generation of reports for chest radiographs has moved from free-text
 reporting to grounded reporting in recent years, where findings are described with text
-and the location of each finding with a bounding box. This thesis investigates the
-possibility of improving upon a grounded model if it goes wrong. Grounded models are
+and the location of each finding with a bounding box. This thesis investigates whether a
+grounded model can be improved from corrections of its own mistakes. Grounded models are
 concrete in nature, so when mistakes occur they can be corrected. The question
-investigated is whether the corrections can be used to improve the model. To ensure
-any new model will not perform worse than the previous, it must be demonstrated that
-it will not perform worse than the existing model on unseen data.
+investigated is whether the corrections can be used to improve the model. Any new
+version must also be shown not to perform worse than the current one on data it has
+never seen.
 
 \section{Clinical and Technical Background}
 \label{sec:perspective}
 
 Chest radiography is the most commonly performed imaging examination
-worldwide~\cite{irvin2019chexpert} whilst the simple chest radiograph is the most
+worldwide~\cite{irvin2019chexpert}, while the plain chest radiograph is the most
 frequently requested examination for pulmonary disorders~\cite{raoof2012chest}. Every
 examination must be read and reported. Models to help generate reports have been
 developed. However, it is difficult to verify whether free texts are accurate as the
-reader cannot see where each sentence refers to on the image. There will be no
-difference between hallucinated findings and correct findings.
+reader cannot see where each sentence refers to on the image. A hallucinated finding
+then looks no different from a correct one.
 
-This issue can be overcome by using the grounded report generation approach to
-generate reports. Within this field the ``grounded report generation'' task has been
-developed. This involves generating a chest X-ray report with the localisation of
-individual findings, and was introduced with MAIRA-2~\cite{bannur2024maira2}. Another
+Grounded report generation addresses this problem. The task, introduced with
+MAIRA-2~\cite{bannur2024maira2}, asks the model to write a chest X-ray report together
+with the location of each finding. Another
 example of this is CURE~\cite{messina2026cure}. This uses a low rank adapter
 (LoRA~\cite{hu2021lora}) on top of a publicly available vision-language medical model
 (MedGemma~\cite{sellergren2025medgemma}). This model learns to localise and describe
@@ -37,9 +36,10 @@ anatomy, including normal anatomy, to reduce hallucinated abnormalities. Both mo
 were trained on the grounded bilingual dataset PadChest-GR~\cite{castro2024padchestgr}.
 
 However, the models are very different from a technical perspective. MAIRA-2 is a large
-model whereas CURE is an adapter on a public model, much smaller than the full model. This means
-that CURE can be further trained on just one workstation class GPU. This means it can
-be version controlled. This is what allows a correction loop. However, this can be
+model whereas CURE is an adapter on a public model, much smaller than the full model.
+Because CURE is a small adapter on an open model, it can be trained further on a single
+workstation-class GPU, and each new version can be stored as a separate adapter file.
+This is what makes a correction loop practical. However, this can be
 risky as the model may forget what it learned before and suffer from catastrophic
 forgetting~\cite{kirkpatrick2017forgetting}. It may perform worse on data outside of
 the training data. Therefore it is important to have a quantifiable and repeatable
@@ -48,16 +48,16 @@ method of verifying any new models can be safely updated.
 \section{Problem Statement}
 \label{sec:problem}
 
-There are two problems presented.
+This thesis addresses two problems.
 
 Firstly, evaluation. If a model is evaluated on data it has been trained on this
 measures how well it remembers the data rather than how well it generalises. This is a
 common cause of exaggerated results in machine learning based
 research~\cite{kapoor2022leakage}. In this case, both MAIRA-2 and CURE were trained on
 PadChest-GR. Therefore any comparison must take into account the official split. The
-first benchmark created did not do this. 129 out of 200 images were from the training
+first benchmark of this project did not: 129 of its 200 studies came from the training
 split. This made CURE appear to outperform MAIRA-2. However, when limiting the data to
-the held out test images the ranking was reversed (Section~\ref{sec:leakage}).
+the held-out test studies the ranking was reversed (Section~\ref{sec:leakage}).
 Therefore if one grounded model performs better than another either internally or
 published, it cannot be trusted until it has been measured on studies that neither
 model has seen.
@@ -79,7 +79,7 @@ The following four research questions will be investigated.
   \item[RQ1.] What is the effect of evaluating CURE and MAIRA-2 on the held out test
         studies from PadChest-GR? How do they perform on the grounded detection task
         (F1 score with IoU~$\ge$~0.5, hallucinated findings) and finding name task
-        (keyword F1) whilst respecting the official split?
+        (keyword F1) while respecting the official split?
   \item[RQ2.] Can CURE be improved by continuing to train the CURE adapter on
         corrections, when each new version must pass an adoption gate on the held out
         test set? Does this affect the relationship with MAIRA-2?
@@ -122,12 +122,13 @@ The main contributions of this thesis are:
         must pass an adoption gate on the held out test set, based on regression
         tolerances and reported with a paired bootstrap test, before it can be used
         (Sections~\ref{sec:training} and~\ref{sec:gate}).
-  \item \textbf{Learning curve.} All versions trained with 50, 150 and 300 oracle
-        corrections passed the adoption gate. Every version had a higher precision and a
-        lower rate of hallucinated findings than the original model. After 150
-        corrections the difference in detection F1 per image between CURE and MAIRA-2
-        was no longer statistically significant (Sections~\ref{sec:curve}
-        and~\ref{sec:significance}).
+  \item \textbf{Learning curve with repeated runs and a control.} Versions were
+        trained with 50, 150 and 300 oracle corrections. The runs with 150 and 300
+        corrections were repeated on the same data, and a control was trained with
+        replay examples only. The gain in detection F1 of the first runs did not repeat
+        reliably and was also reached without corrections. The corrections made the
+        model draw fewer boxes and caused repetition loops in some reports
+        (Sections~\ref{sec:curve} and~\ref{sec:significance}).
   \item \textbf{Exploratory narrative check.} A second model was used to check whether
         the reports generated by the language model contain any unsupported statements.
         This is an automated non-clinical check and the limitations are discussed

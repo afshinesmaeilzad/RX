@@ -85,6 +85,11 @@ Chapter~\ref{ch:results}.
       predictions in \path{RUN/rxvar/evals/v2.json} to \path{v4.json}
       & \path{rxapi/evaluation.py} (benchmark); figure by
       \path{thesis/scripts/build_figures.py} \\
+    v5 results in Section~\ref{sec:curve-repeat}
+      & gate result and paired test against v1 in \path{RUN/rxvar/jobs/cf4bf346f161.json};
+      predictions in \path{RUN/rxvar/evals/v5.json}; comparison with MAIRA-2 in
+      \path{RUN/vs_maira2.json}
+      & \path{rxapi/evaluation.py}, \path{scripts/compare_versions.py} (benchmark) \\
     Table~\ref{tab:repetition} & \path{outputs/compare_test604/per_model/cure.json},
       \path{RUN/rxvar/evals/v2.json} to \path{v4.json}
       & \path{rescore_offline.py} with the \texttt{-{}-fix dedup} rule (benchmark); post-hoc \\
@@ -93,6 +98,21 @@ Chapter~\ref{ch:results}.
     Table~\ref{tab:sig-maira} and Figure~\ref{fig:paired} & \path{RUN/vs_maira2.json}
       & \path{scripts/compare_versions.py} (benchmark); figure by
       \path{thesis/scripts/build_figures.py} \\
+    Table~\ref{tab:label-aware} & \path{RUN/rescore_label/label_aware.json}
+      & \path{scripts/rescore_variants.py} (benchmark); post-hoc \\
+    Results without the 20 pilot studies (Section~\ref{sec:pilot})
+      & \path{RUN/rescore_no_pilot/no_pilot.json}; pilot list
+      \path{RUN/pilot/test20/image_list.json}
+      & \path{scripts/rescore_variants.py} with \texttt{-{}-exclude-list} (benchmark) \\
+    Tables~\ref{tab:seeds} and~\ref{tab:seeds-paired}
+      & gate results in \path{RUN/rxvar/registry.json}; predictions in
+      \path{RUN/rxvar/evals/v6.json} to \path{v11.json}; summary and paired tests in
+      \path{RUN/seeds_and_control/} (\path{summary.json}, \path{vs_v1.json},
+      \path{vs_v3.json}, \path{vs_v4.json}, \path{vs_control.json}, \path{vs_maira2.json},
+      \path{label_aware.json}); logs and the analysis script \path{analyse.sh} in
+      \path{RUN/logs/revision_2026-12-07/}
+      & \path{rxapi/evaluation.py}, \path{scripts/seed_summary.py},
+      \path{scripts/compare_versions.py}, \path{scripts/rescore_variants.py} (benchmark) \\
     Table~\ref{tab:report-check} and the examples of Section~\ref{sec:report-examples}
       & \path{outputs/report_eval/reports.jsonl}, \path{outputs/report_eval/summary.md}
       & \path{scripts/eval_reports.py} (application) \\
@@ -112,24 +132,30 @@ mixed. The comparison script refuses to report unless it first reproduces the pu
 every model to four decimal places, and the offline re-scoring script reproduces the published
 aggregate metrics of CURE~v1 before it applies any change.
 
-The record of the version trained on all 308 corrections, which is not reported
-(Section~\ref{sec:training-config}), is kept with the others: its gate verdict is in
+The record of v5, the version trained on all 308 corrections and used as a repeatability check
+(Section~\ref{sec:curve-repeat}), is kept with the others: its gate verdict is in
 \path{RUN/rxvar/registry.json} and its predictions in \path{RUN/rxvar/evals/v5.json}.
 
 Some items are not stored in either repository because of their size or licence: the
 PadChest-GR images and annotation files (about 36\,GB), the model weights, which are downloaded
 from Hugging Face (\texttt{google/medgemma-4b-it}, \texttt{pamessina/medgemma-4b-it-cure} and
-\texttt{microsoft/maira-2}), and the trained adapters. The weights of version~v3 are kept on the
-author's workstation; the weights of the other trained versions were not kept, but every version
-can be trained again from the stored corrections with the procedure in
-Appendix~\ref{app:reproduction}.
+\texttt{microsoft/maira-2}), and the trained adapters. The weights of version~v3, of the repeats
+v6, v10 and v11 (the two that failed the gate and the one with the highest F1) and of the
+replay-only control (v8) are kept on the author's workstation; the weights of the other trained
+versions were not kept. Every version can be trained
+again from the stored corrections with the procedure in Appendix~\ref{app:reproduction}, although
+a repeated run does not give the same weights (Section~\ref{sec:curve-seeds}).
 
 \chapter{Reproduction}
 \label{app:reproduction}
 
 This appendix gives the software environment and the commands that reproduce the experiments.
 The benchmark and the continual-learning run were produced with the benchmark repository at
-commit \texttt{ac788aa}.
+commit \texttt{ac788aa}. The additional runs of Section~\ref{sec:curve-seeds} used the branch
+\texttt{revision-controls} of the same repository (commit \texttt{814f7ca}), which adds three
+optional fields to the
+training request (\texttt{order\_seed}, \texttt{replay\_only} and \texttt{n\_replay}) and
+changes no default behaviour.
 
 \section{Environment}
 \label{app:environment}
@@ -141,11 +167,13 @@ commit \texttt{ac788aa}.
     \toprule
     \textbf{Component} & \textbf{Version or requirement} \\
     \midrule
-    GPU for the experiments  & one NVIDIA RTX 4090 with 48\,GB; training needs about 37\,GB \\
+    GPU for the experiments  & one NVIDIA RTX 4090 in a 48\,GB variant; training needs about 37\,GB \\
     Deep-learning framework  & PyTorch 2.11.0 with CUDA 12.8 \\
     CURE environment         & \texttt{transformers} 4.55.4 and \texttt{peft} 0.17.1 (the versions the
                                adapter was saved with) \\
     MAIRA-2 environment      & \texttt{transformers} 4.51.3 \\
+    Image preprocessing      & OpenCV 4.12.0 (\texttt{opencv-python-headless} 4.12.0.88); other
+                               releases change the output, see below \\
     Review application       & Python 3.12 and PySide6 6.11 (no model libraries) \\
     Server                   & FastAPI, in the CURE environment \\
     Models                   & accepted licences on Hugging Face for MedGemma, the CURE adapter
@@ -161,6 +189,16 @@ Using other versions of \texttt{transformers} or \texttt{peft} with the CURE ada
 loading of its embedding and output layers, after which the model answers in plain prose without
 boxes. The application checks that the adapter has loaded correctly and stops with an error
 otherwise.
+
+The version of OpenCV matters for exact reproduction. CURE's preprocessing resizes each image with
+bicubic interpolation, and the result of this step in OpenCV 4.12.0 differs in the last bit from
+that of the releases before and after it (4.10, 4.11, 4.13, 4.14 and 5.1 agree with each other).
+With greedy decoding this is enough to change the text: on a second machine with OpenCV 5.1.0, the
+published adapter reproduced only 13 of the first 20 stored test reports character for character,
+and the other seven differed in a few box coordinates. With OpenCV 4.12.0 all 20 were reproduced
+exactly, so this version is fixed in the requirements file. The check was made before the
+additional runs of Section~\ref{sec:curve-seeds}, which are therefore scored under the same
+conditions as the earlier versions.
 
 The dataset is placed in one directory containing
 \path{grounded_reports_20240819.json}, \path{master_table.csv} and the folder of images. For the
@@ -230,6 +268,38 @@ The training and evaluation calls start background jobs whose progress can be fo
 v2 and v4. The smoke test must drive the loss close to zero before any real run is started
 (Section~\ref{sec:trainer-verification}).
 
+The repeated runs and the control of Section~\ref{sec:curve-seeds} use the same server, started on
+a copy of the stored state folder so that the earlier versions stay in the registry. Each call is
+followed by the same evaluation call for the version it creates.
+
+{\small
+\begin{verbatim}
+# v9: the call of v3 repeated without change
+curl ... -d '{"epochs": 1, "lr": 2e-5, "force": true,
+       "parent_version": "v1", "max_corrections": 150,
+       "seed": 0}' http://127.0.0.1:8077/train
+
+# v6, v7: the same 600 examples in a new order (order_seed 1, 2)
+curl ... -d '{"epochs": 1, "lr": 2e-5, "force": true,
+       "parent_version": "v1", "max_corrections": 150,
+       "seed": 0, "order_seed": 1}' http://127.0.0.1:8077/train
+
+# v10, v11: the 1,200 examples of v4 in a new order (order_seed 1, 2)
+curl ... -d '{"epochs": 1, "lr": 2e-5, "force": true,
+       "parent_version": "v1", "max_corrections": 300,
+       "seed": 0, "order_seed": 1}' http://127.0.0.1:8077/train
+
+# v8: replay-only control, 600 replay examples and no corrections
+curl ... -d '{"epochs": 1, "lr": 2e-5, "force": true,
+       "parent_version": "v1", "replay_only": true,
+       "n_replay": 600, "seed": 0}' http://127.0.0.1:8077/train
+\end{verbatim}
+}
+
+Here \texttt{curl ...} stands for the two headers of the calls above. The field \texttt{seed}
+selects which corrections and which replay examples are used and must stay at 0 to keep the data
+of v3 and v4; \texttt{order\_seed} changes only the order of the examples and seeds the dropout.
+
 \section{Analysis}
 \label{app:repro-analysis}
 
@@ -246,6 +316,27 @@ python3 scripts/compare_versions.py \
   --run v3=<RUN>/rxvar/evals/v3.json \
   --expect maira2=0.2379 --expect v1=0.2226 --expect v3=0.2321 \
   --out <RUN>/vs_maira2
+
+# repeated runs and control: one table, then paired tests against
+# v1 (and, with another --ref, against v3, the control and MAIRA-2)
+python3 scripts/seed_summary.py \
+  --run v1=<results>/compare_test604/per_model/cure.json \
+  --run v3=<RUN>/rxvar/evals/v3.json --run v9=<RUN>/rxvar/evals/v9.json \
+  --run v6=<RUN>/rxvar/evals/v6.json --run v7=<RUN>/rxvar/evals/v7.json \
+  --run v4=<RUN>/rxvar/evals/v4.json --run v10=<RUN>/rxvar/evals/v10.json \
+  --run v11=<RUN>/rxvar/evals/v11.json --run v8=<RUN>/rxvar/evals/v8.json \
+  --group "150 corrections=v3,v9,v6,v7" \
+  --group "300 corrections=v4,v10,v11" \
+  --expect v1=0.2226 --expect v3=0.2321 --expect v4=0.2318 \
+  --out <RUN>/seeds_and_control/summary
+python3 scripts/compare_versions.py \
+  --ref v1=<results>/compare_test604/per_model/cure.json \
+  --run v3=<RUN>/rxvar/evals/v3.json --run v9=<RUN>/rxvar/evals/v9.json \
+  --run v6=<RUN>/rxvar/evals/v6.json --run v7=<RUN>/rxvar/evals/v7.json \
+  --run v4=<RUN>/rxvar/evals/v4.json --run v10=<RUN>/rxvar/evals/v10.json \
+  --run v11=<RUN>/rxvar/evals/v11.json --run v8=<RUN>/rxvar/evals/v8.json \
+  --expect v1=0.2226 --expect v3=0.2321 --expect v4=0.2318 \
+  --out <RUN>/seeds_and_control/vs_v1
 
 # repetition analysis: re-score with exact repeated sentences removed
 python3 rescore_offline.py --run <RUN>/rxvar/evals/v4.json \
@@ -273,5 +364,5 @@ QT_QPA_PLATFORM=offscreen python -m \
 }
 
 The first two commands use the CURE environment and the third the application's environment. The
-complete experiment, from the benchmark to the last gate, took about six hours on the GPU described
-in Table~\ref{tab:environment}.
+original experiment, from the benchmark to the last gate, took about six hours on the GPU described
+in Table~\ref{tab:environment}; the repeat and control runs took about five and a half hours more.

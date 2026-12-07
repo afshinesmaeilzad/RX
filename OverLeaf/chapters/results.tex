@@ -32,8 +32,9 @@ scoring.
 \subsection{Implementation details and hardware}
 \label{sec:implementation}
 
-The experiments were run on a rented cloud machine with one NVIDIA RTX 4090 GPU with 48\,GB of
-memory. Both models were run in bfloat16 precision. Because the two models need incompatible
+The experiments were run on a machine rented from a cloud provider, with one NVIDIA RTX 4090 GPU
+in a 48\,GB variant (the standard card has 24\,GB; the machine reported 49,140\,MiB, and training
+peaked at about 37\,GB). Both models were run in bfloat16 precision. Because the two models need incompatible
 versions of the Hugging Face \texttt{transformers} library, each ran in its own Python
 environment: CURE with \texttt{transformers}~4.55.4 and \texttt{peft}~0.17.1, and MAIRA-2 with
 \texttt{transformers}~4.51.3, both on PyTorch~2.11.0 with CUDA~12.8.
@@ -54,8 +55,11 @@ Table~\ref{tab:runtimes} gives the time taken by each stage.
     Mean time per study: CURE v1 / MAIRA-2                 & 4.6\,s / 1.2\,s \\
     \bottomrule
   \end{tabular}
-  \caption{Run times on one RTX 4090 (48\,GB). The whole experiment took about six hours of
-           GPU time.}
+  \caption{Run times on one RTX 4090 (48\,GB variant). The original experiment took about six
+           hours of GPU time. The six repeat and control runs of Section~\ref{sec:curve-seeds},
+           made later on a second machine with the same type of card, took about five and a half
+           hours more: training ran at about 0.9 seconds per step and each gate took between 35
+           and 60 minutes.}
   \label{tab:runtimes}
 \end{table}
 
@@ -68,6 +72,15 @@ were fixed before any reported number was produced. Among them, the gate read th
 of the evaluation list, the server's detection call failed on every image, and the server
 defaulted to the CPU instead of the GPU. Table~\ref{tab:pilot} shows the pilot results that
 shaped the final method.
+
+The pilot used 20 studies from the test split, all of which are among the 604 evaluation studies,
+and the change of training format described below was decided on them. A small amount of
+information from the test split therefore shaped the method. To check that this does not drive
+any result, every model was scored again on the remaining 584 studies. Without the 20 pilot
+studies, v1 is still significantly behind MAIRA-2 in per-study F1@0.5 ($-0.031$, 95\% CI $-0.057$
+to $-0.005$, $p = 0.023$), v3 is still significantly better than v1 ($+0.038$, $+0.014$ to
+$+0.063$, $p = 0.001$) and still not significantly different from MAIRA-2 ($+0.008$, $-0.021$ to
+$+0.034$, $p = 0.587$). No conclusion changes.
 
 \begin{table}[t]
   \centering
@@ -113,7 +126,9 @@ is a true positive. The main metrics are:
 \begin{itemize}
   \item \textbf{F1@0.5}, precision and recall at IoU $\ge$ 0.5, micro-averaged over all 604
         studies (the counts of true positives, false positives and false negatives are pooled
-        before the ratios are computed);
+        before the ratios are computed). Matching is class-agnostic: a box is matched by its
+        position only, whatever finding it names. A label-aware variant is reported in
+        Section~\ref{sec:label-aware};
   \item \textbf{hallucination rate}, $1 - \text{precision@0.5}$, the share of predicted boxes
         that match no ground-truth box;
   \item \textbf{mean IoU}, the average IoU of matched pairs, pooled over all pairs (micro). The
@@ -174,6 +189,18 @@ significant. MAIRA-2 therefore finds more of the annotated findings and names th
 the boxes that each model does get right are of similar quality. Both models are far from the
 ground truth in absolute terms: about three quarters of all predicted boxes do not overlap any
 annotated finding by at least 0.5 IoU.
+
+These absolute values can be related to published ones only loosely. For grounded report
+generation on the PadChest-GR test split, the CURE paper reports a mean IoU of 0.265 for CURE and
+0.256 for MAIRA-2~\cite{messina2026cure}. That is a mean overlap and not a box F1 with one-to-one
+matching at a threshold, and it is computed on all 915 test studies rather than on the 604 with
+ground-truth boxes, so it is not directly comparable with Table~\ref{tab:baseline}; the paper does
+not report box-level precision, recall or F1 on this dataset. The published values are, however,
+of the same order as the per-study mean IoU measured here (0.281 and 0.298), and they also place
+the two models close to each other on this dataset. The low F1 is consistent with the strictness of
+IoU $\ge$ 0.5 for diffuse findings (Section~\ref{sec:qualitative}) and with the use of the frontal
+image only. The scorer itself was checked by reproducing every reported F1 from the stored outputs
+to four decimal places (Appendix~\ref{app:prov-checks}).
 
 \subsection{Handling of failed generations}
 \label{sec:failed-generations}
@@ -253,14 +280,18 @@ test studies. Table~\ref{tab:curve} and Figure~\ref{fig:learning-curve} show the
   \includegraphics[width=\textwidth]{figures/fig_learning_curve.pdf}
   \caption{F1@0.5 (left) and precision and recall at IoU $\ge$ 0.5 (right) of CURE against the
            number of oracle corrections used for training, on the 604 test studies. The dashed
-           line is MAIRA-2 on the same studies.}
+           line is MAIRA-2 on the same studies. Filled circles are the first run at each point.
+           Open circles are repeats on the same data, the bars show the mean $\pm$ one standard
+           deviation of all runs at that point, and the diamond is the replay-only control
+           (Section~\ref{sec:curve-seeds}).}
   \label{fig:learning-curve}
 \end{figure}
 
 \subsection{Gate verdict for each version}
 \label{sec:gate-verdicts}
 
-All three versions passed the adoption gate. Table~\ref{tab:gate} shows the differences from v1
+All three versions of the learning curve passed the adoption gate; two of the later repeats did
+not (Section~\ref{sec:curve-seeds}). Table~\ref{tab:gate} shows the differences from v1
 on the three metrics the gate checks, next to the tolerances.
 
 \begin{table}[t]
@@ -303,8 +334,40 @@ The oracle deleted 40\% of CURE's predicted boxes, so the strongest signal in th
 to stop drawing boxes where there is no finding. With 50 corrections the model mainly becomes more
 cautious; with 150 and 300 it recovers the number of boxes while keeping part of the gain in
 precision. Most of the improvement in F1 is already present at 150 corrections, and doubling the
-number of corrections to 300 adds nothing further. The gain is therefore one of fewer false boxes
-rather than more findings found.
+number of corrections to 300 adds nothing further. Each point of this curve is, however, a single
+training run. Sections~\ref{sec:curve-repeat} and~\ref{sec:curve-seeds} repeat the training and
+show that the F1 values of single runs on the same data differ by more than the points of the
+curve differ from each other, so the curve describes these particular runs and not a stable trend. Where the
+corrections have an effect that repeats, it is one of fewer boxes rather than more findings
+found.
+
+\subsection{Repeatability of a single training run}
+\label{sec:curve-repeat}
+
+Each point of the curve comes from one training run. To check how much a single run can vary,
+a last version, v5, was trained on all 308 corrections available from the validation split. Its
+training data is almost the same as that of v4 (the same 1,200 examples plus 32 more), but the
+examples are presented in a different order (Section~\ref{sec:training-config}). If one run were
+fully repeatable, v5 should score almost exactly like v4.
+
+It does not. v5 reaches an F1@0.5 of 0.2228 against 0.2318 for v4, a precision of 0.292 against
+0.260, a recall of 0.180 against 0.209, and it draws 939 boxes against 1,223. v5 still passes the
+adoption gate, its hallucination rate (0.708) is the lowest of all versions, its per-study F1 is
+significantly higher than that of v1 ($+0.026$ [$+0.002$, $+0.050$], $p = 0.033$), and its
+difference from MAIRA-2 is not significant ($-0.005$ [$-0.029$, $+0.019$], $p = 0.671$). The
+direction of the effect is therefore the same as for v3 and v4. Its size, however, can move by
+about 0.01 in F1 and 0.03 in precision between two runs on nearly the same data, depending only
+on the order of the examples.
+
+This variation works in both directions: another run could equally have scored better than the
+one reported. It means that differences between curve points smaller than about 0.01 in F1, such
+as those between v3 (0.2321) and v4 (0.2318), cannot be attributed to the number of corrections.
+Across these four trained versions the qualitative results agree: every version passes the gate,
+every version hallucinates less than v1, and none of the versions from 150 corrections onwards is
+significantly different from MAIRA-2 in per-study F1. v5 is an indirect check, because its data
+and its number of steps differ slightly from those of v4. Section~\ref{sec:curve-seeds} therefore
+repeats the training runs directly, on identical data, and shows that not all of these statements
+hold in every run.
 
 \subsection{Output length and keyword metrics}
 \label{sec:curve-keywords}
@@ -354,6 +417,185 @@ naming ability but a side effect of repetition in a minority of reports. The rep
 frequent with more corrections, so it is a cost of the training procedure that a real deployment
 would need to address, for example by removing repeated sentences after generation.
 
+Decoding was kept identical to the published CURE pipeline (greedy decoding, no repetition penalty)
+for every version, so that versions differ only in their adapter weights. Adding a repetition
+penalty would also have changed the baseline v1, and its effect on box placement would have had to
+be gated in its own right.
+
+\subsection{Seed variation and replay-only control}
+\label{sec:curve-seeds}
+
+Two questions cannot be answered from the runs described so far. The first is how much of the
+gains of v3 and v4 would be seen again if the same training were repeated. The second is whether
+these gains come from the corrections at all, since three quarters of every training set are
+replay examples from the training split. Six further runs, described in
+Section~\ref{sec:training-config}, address these questions. Three of them train on exactly the
+same 150 corrections and 450 replay examples as v3: v9 repeats the call that produced v3 without
+any change, so that the examples come in the same order and only the random dropout differs, and
+v6 and v7 present the same examples in two new orders. Two more, v10 and v11, present the 300
+corrections and 900 replay examples of v4 in two new orders. The sixth, v8, is a control that
+uses no corrections: it trains on 600 replay examples for 600 steps, the number of steps of the
+150-correction runs, with the same settings. Version numbers follow the order in which the runs
+were made. Table~\ref{tab:seeds} gives the results, and Table~\ref{tab:seeds-paired} the paired
+per-study comparisons.
+
+\begin{table}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{3.5pt}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{llccccccc}
+    \toprule
+    \textbf{Run} & \textbf{Training data and order} & \textbf{F1@0.5} & \textbf{Prec.}
+      & \textbf{Recall} & \textbf{Halluc.} & \textbf{Boxes} & \textbf{Loops} & \textbf{Gate} \\
+    \midrule
+    v1 & none (published adapter)                 & 0.2226 & 0.246 & 0.203 & 0.754 & 1,255 & 0  & baseline \\
+    \midrule
+    v3 & 150 corr. + 450 replay, reported run     & 0.2321 & 0.271 & 0.203 & 0.729 & 1,142 & 16 & pass \\
+    v9 & same call as v3, repeated                & 0.2197 & 0.262 & 0.189 & 0.738 & 1,101 & 19 & pass \\
+    v6 & same examples, new order (seed 1)        & 0.2113 & 0.240 & 0.189 & 0.760 & 1,196 & 26 & fail \\
+    v7 & same examples, new order (seed 2)        & 0.2191 & 0.275 & 0.182 & 0.725 & 1,008 & 29 & pass \\
+    \multicolumn{2}{l}{Mean $\pm$ SD of the four runs}
+       & $0.2205 \pm 0.0086$ & $0.262 \pm 0.016$ & $0.191 \pm 0.009$ & $0.738 \pm 0.016$
+       & $1{,}112 \pm 79$ & $22 \pm 6$ & 3 of 4 \\
+    \midrule
+    v4  & 300 corr. + 900 replay, reported run    & 0.2318 & 0.260 & 0.209 & 0.740 & 1,223 & 64 & pass \\
+    v10 & same examples, new order (seed 1)       & 0.2071 & 0.238 & 0.183 & 0.762 & 1,173 & 82 & fail \\
+    v11 & same examples, new order (seed 2)       & 0.2338 & 0.294 & 0.194 & 0.706 & 1,002 & 70 & pass \\
+    \multicolumn{2}{l}{Mean $\pm$ SD of the three runs}
+       & $0.2243 \pm 0.0149$ & $0.264 \pm 0.028$ & $0.195 \pm 0.013$ & $0.736 \pm 0.028$
+       & $1{,}133 \pm 116$ & $72 \pm 9$ & 2 of 3 \\
+    \midrule
+    v8 & 0 corr. + 600 replay (control)           & 0.2212 & 0.224 & 0.218 & 0.776 & 1,481 & 0  & fail \\
+    \bottomrule
+  \end{tabular}}
+  \caption{Repeats of the 150- and 300-correction runs and the replay-only control on the 604
+           test studies (micro-averaged). Every run starts from v1; the 150-correction runs and
+           the control take 600 training steps, the 300-correction runs 1,200. ``Loops'' is
+           the number of reports in which a sentence is repeated five or more times. SD is the
+           sample standard deviation.}
+  \label{tab:seeds}
+\end{table}
+
+\begin{table}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{3.5pt}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{lcccccccc}
+    \toprule
+    & \multicolumn{6}{c}{\textbf{Against CURE v1}} & \multicolumn{2}{c}{\textbf{Against MAIRA-2}} \\
+    \cmidrule(lr){2-7}\cmidrule(lr){8-9}
+    \textbf{Run} & \textbf{$\Delta$ F1@0.5 [95\% CI]} & \textbf{$p$}
+      & \textbf{$\Delta$ IoU} & \textbf{$p$} & \textbf{$\Delta$ kw.\ F1} & \textbf{$p$}
+      & \textbf{$\Delta$ F1@0.5 [95\% CI]} & \textbf{$p$} \\
+    \midrule
+    v3           & $+0.031$ [$+0.008$, $+0.056$] & 0.008 & $+0.038$ & 0.001    & $+0.030$ & $<0.001$ & $+0.001$ [$-0.027$, $+0.028$] & 0.997 \\
+    v9           & $+0.013$ [$-0.011$, $+0.036$] & 0.278 & $+0.024$ & 0.006    & $+0.036$ & $<0.001$ & $-0.017$ [$-0.045$, $+0.009$] & 0.182 \\
+    v6           & $+0.016$ [$-0.008$, $+0.039$] & 0.196 & $+0.037$ & $<0.001$ & $+0.032$ & $<0.001$ & $-0.015$ [$-0.043$, $+0.011$] & 0.270 \\
+    v7           & $+0.015$ [$-0.009$, $+0.038$] & 0.233 & $+0.016$ & 0.085    & $+0.018$ & 0.035    & $-0.016$ [$-0.043$, $+0.008$] & 0.196 \\
+    \midrule
+    v4           & $+0.032$ [$+0.010$, $+0.055$] & 0.003 & $+0.037$ & $<0.001$ & $+0.025$ & 0.002    & $+0.001$ [$-0.025$, $+0.028$] & 0.938 \\
+    v10          & $+0.016$ [$-0.008$, $+0.041$] & 0.175 & $+0.016$ & 0.109    & $+0.029$ & 0.002    & $-0.015$ [$-0.041$, $+0.014$] & 0.283 \\
+    v11          & $+0.028$ [$+0.005$, $+0.051$] & 0.015 & $+0.027$ & 0.004    & $+0.044$ & $<0.001$ & $-0.003$ [$-0.030$, $+0.024$] & 0.797 \\
+    \midrule
+    v8 (control) & $+0.022$ [$-0.000$, $+0.044$] & 0.058 & $+0.047$ & $<0.001$ & $+0.033$ & $<0.001$ & $-0.009$ [$-0.034$, $+0.017$] & 0.472 \\
+    \bottomrule
+  \end{tabular}}
+  \caption{Paired per-study differences of the reported runs, their repeats and the control from
+           CURE v1 and from MAIRA-2 on the 604 test studies (2,000 bootstrap resamples). For
+           comparison, the difference between v1 and MAIRA-2 in F1@0.5 is $-0.031$
+           ($p = 0.017$).}
+  \label{tab:seeds-paired}
+\end{table}
+
+\paragraph{The gains of v3 and v4 do not repeat reliably.}
+With 150 corrections, none of the three repeats reaches the F1 of v3. Their aggregate F1@0.5 is
+0.2197, 0.2113 and 0.2191, each slightly below the 0.2226 of v1, and the mean of the four runs on
+this data is $0.2205 \pm 0.0086$. The per-study gain in F1 over v1 is positive in every repeat
+(between $+0.013$ and $+0.016$) but about half that of v3, and it is not significant in any of
+them ($p$ between 0.20 and 0.28). One repeat, v6, fails the adoption gate: its mean IoU falls by
+0.0152 and its F1 by 0.0113, both beyond the tolerance of 0.005.
+
+With 300 corrections the two repeats go in opposite directions. Version v10 has the lowest F1 of
+all runs (0.2071) and fails the gate, with a fall of 0.0174 in mean IoU and 0.0155 in F1. Version
+v11 has the highest (0.2338), passes the gate, and its per-study gain in F1 over v1 is significant
+($+0.028$, $p = 0.015$). The three runs on this data cover a range of 0.027 in F1, with a mean of
+$0.2243 \pm 0.0149$.
+
+Taken together, the seven runs with 150 or 300 corrections have a mean F1@0.5 of
+$0.2221 \pm 0.0107$, which is the F1 of v1. The per-study gain over v1 is positive in all seven
+but significant in only three (v3, v4 and v11). The two reported runs were therefore among the
+more favourable outcomes, and the variation between training runs on the same data (a standard
+deviation of 0.009 at 150 corrections and 0.015 at 300) is larger than any difference between
+the points of the learning curve. An effect of the corrections on aggregate box F1 cannot be
+shown from these runs.
+
+The repeat v9 shows where this variation comes from. It uses the same examples in the same order
+as v3, and its training loss starts at the same value (a mean of 1.633 over the first 20 steps in
+both runs), yet only 133 of its 604 reports are identical to those of v3, and its per-study F1 is
+significantly lower than that of v3 ($-0.018$, 95\% CI $-0.034$ to $-0.003$, $p = 0.018$). The
+random dropout during training, which was not seeded in the original runs, is enough to produce
+a different model.
+
+\paragraph{What does repeat.}
+Some effects appear in all seven runs. Each of them draws fewer boxes than v1 (between 1,002 and
+1,223 against 1,255), each has a significantly higher per-study keyword F1 than v1, and each
+contains reports with repetition loops. The number of looping reports is the only quantity that
+clearly depends on the number of corrections: it is between 16 and 29 in the four runs with 150
+corrections and between 64 and 82 in the three runs with 300. Precision is higher and the
+hallucination rate lower than for v1 in five of the seven runs, with means of 0.263 against 0.246
+and 0.737 against 0.754; the two exceptions are the two runs that failed the gate. The per-study
+mean IoU is significantly higher than for v1 in five of the seven, and recall is lower than or
+equal to that of v1 in six. The corrections therefore tend to make the model more cautious, but
+this caution is paid for in recall, and the two roughly cancel in F1.
+
+\paragraph{The replay-only control.}
+The control answers the second question. Without a single correction, v8 reaches an aggregate F1
+of 0.2212, which is inside the range of the correction runs, and its per-study F1 is not
+distinguishable from that of v3 ($-0.009$, 95\% CI $-0.034$ to $+0.015$, $p = 0.449$), of v4
+($p = 0.404$) or of any repeat ($p$ between 0.48 and 0.65). Its per-study gains over v1 in mean
+IoU ($+0.047$) and in keyword F1 ($+0.033$) are as large as those of the correction runs. These
+per-study gains can therefore not be attributed to the corrections: the same further training on
+replay examples alone produces them. The control has the number of steps of the 150-correction
+runs; no control with 1,200 steps was run.
+
+The control differs from the correction runs in the other direction. It draws more boxes than v1
+(1,481), so its recall rises to 0.218 while its precision falls to 0.224 and its hallucination
+rate rises to 0.776, and it fails the gate on the hallucination rate and on mean IoU. It also
+contains no looping report at all. What the corrections add to further training is therefore
+visible in two things: a more cautious model, with a mean precision of 0.263 against 0.224
+for the control, and the repetition loops, which appear in every run that uses corrections and in
+none that does not. With exact repeated sentences removed, the keyword F1 of the correction runs
+(between 0.185 and 0.208) is close to that of the control (0.197), and their box F1 changes by
+at most 0.002.
+
+\paragraph{The comparison with MAIRA-2.}
+In every repeat and in the control, the per-study difference in F1 from MAIRA-2 is not
+significant ($p$ between 0.18 and 0.80). The point estimates, however, are between $-0.003$ and
+$-0.017$, and in four of the five repeats about half the deficit of v1, whereas the estimates for
+v3 and v4 were $+0.001$. The statement that CURE is no longer significantly different from
+MAIRA-2 thus holds for every trained run, but it holds for the control as well, and in most
+repeats it reflects a smaller deficit that the test cannot resolve rather than a deficit that
+has disappeared.
+
+\paragraph{The gate.}
+Of the six runs added here, the gate rejected three: two correction runs whose box metrics fell,
+and the control, which hallucinated more. In each case the rejection was justified by the
+aggregate metrics, and in each case the paired per-study tests alone would not have shown a
+problem, since they were positive. The gate tolerances are smaller than the variation between
+runs, so a gate of this kind will also reject some runs by chance; repeating a rejected run with
+the same data is then a reasonable response, and for both amounts of corrections another repeat
+passed. The gate still does not look at the text: the three runs with 300 corrections that it
+was shown contain between 64 and 82 looping reports, and two of them passed.
+
+These runs were made on a second machine with the same type of GPU. Before training, the stored
+adapters v1 and v3 were run on it and reproduced their stored reports character for character
+(Appendix~\ref{app:environment}), so the scores of the new runs are comparable with the earlier
+ones. Training itself cannot be checked in this way. The five repeats do not point to an effect
+of the machine: four of them score below the reported run on the same data and one above it, and
+both the lowest and the highest F1 of all runs were obtained on the second machine.
+
 \section{Statistical significance analysis}
 \label{sec:significance}
 
@@ -392,11 +634,21 @@ metrics, while v2 is significantly better only on keyword F1. The per-study impr
 per-study average gives the many studies with one or two findings the same weight as the few with
 many.
 
-Three versions are compared with the same baseline, so the chance of a false positive among them is
-higher than for a single test. With a Bonferroni correction for three comparisons, the threshold
-becomes $0.05/3 \approx 0.017$. All the significant results for v3 and v4 remain below it, and the
-conclusion does not change. The comparison of v1 with MAIRA-2 in Section~\ref{sec:baseline} is a
+Several versions are compared with the same baseline, so the chance of a false positive among them
+is higher than for a single test. Counting every trained version of this thesis, which are the
+three of the learning curve, v5, the five repeats and the control, there are ten comparisons with
+v1, and a Bonferroni correction gives a threshold of $0.05/10 = 0.005$. The gain of v4 in
+per-study F1 ($p = 0.003$) remains below it, as do the gains of v3 and v4 in mean IoU and in
+keyword F1. The gain of v3 in per-study F1 ($p = 0.008$) does not, and neither does that of the
+repeat v11 ($p = 0.015$). The comparison of v1 with MAIRA-2 in Section~\ref{sec:baseline} is a
 single comparison planned before the experiment and is not corrected.
+
+These tests answer one question only: whether the difference between two given models would be
+seen again on other test studies. They say nothing about whether training again would give the
+same model. Table~\ref{tab:seeds-paired} gives the same tests for the repeats of v3 and v4, and
+there the gain in per-study F1 is significant in one repeat of five. The results of
+Table~\ref{tab:sig-v1} describe the three reported runs and should be read together with
+Section~\ref{sec:curve-seeds}.
 
 \subsection{CURE versions against MAIRA-2}
 \label{sec:sig-maira}
@@ -432,26 +684,97 @@ single comparison planned before the experiment and is not corrected.
   \label{fig:paired}
 \end{figure}
 
-Table~\ref{tab:sig-maira} gives the central result of this thesis. CURE v1 is significantly behind
-MAIRA-2 in per-study F1@0.5 ($p = 0.017$). After 50 corrections the difference is smaller and no
-longer significant ($p = 0.089$), and after 150 corrections it has disappeared: the difference for
-v3 is $+0.001$ with a confidence interval from $-0.027$ to $+0.028$ ($p = 0.997$). The same holds
+Table~\ref{tab:sig-maira} compares the versions of the learning curve with MAIRA-2. CURE v1 is
+significantly behind MAIRA-2 in per-study F1@0.5 ($p = 0.017$). After 50 corrections the difference
+is smaller and no longer significant ($p = 0.089$), and for the version trained on 150 corrections
+it is $+0.001$ with a confidence interval from $-0.027$ to $+0.028$ ($p = 0.997$). The same holds
 for v4.
 
-This result needs careful wording. A difference that is not significant does not show that the two
-models are equally good; it shows that the test could not find a difference. The confidence interval
-says how large a difference is still consistent with the data: for v3, MAIRA-2 could still be ahead
-by up to 0.027 or behind by up to 0.028. The correct statement is therefore that, after 150 oracle
-corrections, CURE is \emph{no longer significantly different} from MAIRA-2 in per-study detection
-F1. It is not correct to say that CURE matches or outperforms MAIRA-2.
+This result needs careful wording, for two reasons. First, a difference that is not significant
+does not show that the two models are equally good; it shows that the test could not find a
+difference. The confidence interval says how large a difference is still consistent with the data:
+for v3, MAIRA-2 could still be ahead by up to 0.027 or behind by up to 0.028. The correct statement
+for this run is that CURE is \emph{no longer significantly different} from MAIRA-2 in per-study
+detection F1. It is not correct to say that CURE matches or outperforms MAIRA-2.
+
+Second, v3 and v4 are single training runs. In the five repeats of these runs and in the
+replay-only control (Table~\ref{tab:seeds-paired}), the difference from MAIRA-2 is also not
+significant, but its estimate lies between $-0.003$ and $-0.017$, and in four of the five repeats
+it is about $-0.016$ and not near zero. The estimates of $+0.001$ for v3 and v4 were the most
+favourable cases. What holds in every run is the weaker statement that, after further training
+with or without corrections, the test can no longer separate CURE from MAIRA-2 in per-study F1,
+while a deficit of about half the original size remains possible.
 
 Two further points complete the picture. In mean IoU the trained versions lean towards CURE
 ($p$ between 0.06 and 0.07 for v3 and v4), but not significantly. In keyword F1, MAIRA-2 remains
-significantly better than every version of CURE. The corrections improve where CURE places its boxes
-more than what it calls the findings. Finally, measured against the target set before the experiment,
-which was to close the gap in F1 between CURE and MAIRA-2, the result is mixed: the per-study
-difference is no longer significant, but the aggregate F1 of v3 (0.2321) is still below that of
-MAIRA-2 (0.2379), so the aggregate gap is reduced by about 60\% but not closed.
+significantly better than every version of the learning curve. Finally, measured against the target
+set before the experiment, which was to close the gap in F1 between CURE and MAIRA-2, the target
+was not reached. The aggregate F1 of v3 (0.2321) covers about 60\% of the distance between v1
+(0.2226) and MAIRA-2 (0.2379), but v3 is the best of four runs on the same data. The mean of the
+four is 0.2205, that of the three runs with 300 corrections is 0.2243, and that of all seven is
+0.2221, the F1 of v1 (Section~\ref{sec:curve-seeds}). On average the corrections therefore closed
+no part of the aggregate gap.
+
+\subsection{Label-aware box matching}
+\label{sec:label-aware}
+
+The box metrics used so far are class-agnostic: a predicted box that overlaps a ground-truth box
+by at least 0.5 IoU counts as correct whatever finding it names. To see how much this matters, the
+stored outputs were scored again with a stricter rule. A predicted box may be matched to a
+ground-truth box only if the text of its finding also matches a label of that box, using the text
+matcher of the keyword F1 (Section~\ref{sec:metrics}); the greedy one-to-one matching and the IoU
+threshold are unchanged. This is a post-hoc analysis and not part of the gated results.
+Table~\ref{tab:label-aware} gives the result.
+
+\begin{table}[t]
+  \centering
+  \small
+  \begin{tabular}{lccccc}
+    \toprule
+    & \textbf{Class-agnostic} & \multicolumn{3}{c}{\textbf{Label-aware}} & \textbf{Hits kept} \\
+    \cmidrule(lr){2-2}\cmidrule(lr){3-5}
+    \textbf{Model} & \textbf{F1@0.5} & \textbf{F1@0.5} & \textbf{Precision} & \textbf{Recall} & \\
+    \midrule
+    CURE v1  & 0.2226 & 0.1311 & 0.145 & 0.120 & 182 of 309 (59\%) \\
+    MAIRA-2  & 0.2379 & 0.1480 & 0.160 & 0.137 & 209 of 336 (62\%) \\
+    v2 (50)  & 0.2205 & 0.1512 & 0.192 & 0.125 & 190 of 277 (69\%) \\
+    v3 (150) & 0.2321 & 0.1284 & 0.150 & 0.112 & 171 of 309 (55\%) \\
+    v4 (300) & 0.2318 & 0.1370 & 0.154 & 0.124 & 188 of 318 (59\%) \\
+    v5 (308) & 0.2228 & 0.1390 & 0.182 & 0.112 & 171 of 274 (62\%) \\
+    \bottomrule
+  \end{tabular}
+  \caption{Class-agnostic and label-aware box metrics on the 604 test studies (micro-averaged).
+           ``Hits kept'' is the number of boxes that are correct by position and are also named
+           correctly.}
+  \label{tab:label-aware}
+\end{table}
+
+For every model, about 40\% of the boxes that are correct by position carry a name that does not
+match the annotated finding, so the class-agnostic F1 overstates how well findings are both located
+and named. The text matcher only accepts a name that contains the label or is very similar to it,
+so a correct synonym is counted as a mismatch, and the label-aware values are a lower bound.
+
+The comparison of the two published models does not change. In label-aware per-study F1, v1 is
+still significantly behind MAIRA-2 ($-0.026$, 95\% CI $-0.046$ to $-0.007$, $p = 0.009$). None of
+the trained versions is significantly different from MAIRA-2 ($p$ between 0.40 and 0.80).
+
+The comparison with v1 is less clear than under class-agnostic matching. In label-aware per-study
+F1, v2 and v5 are significantly better than v1 ($+0.023$, $p = 0.011$, and $+0.030$, $p = 0.003$),
+while the gains of v3 and v4 are smaller and no longer significant ($+0.017$, $p = 0.084$, and
+$+0.019$, $p = 0.056$). In aggregate, the label-aware F1 of v3 (0.1284) is slightly below that of
+v1. Part of the class-agnostic gain of v3 and v4 therefore comes from boxes that land on an
+annotated region but name a different finding. This agrees with the keyword results: the
+corrections improved where CURE places its boxes more than what it calls the findings. Removing
+exact repeated sentences changes these values by less than 0.001.
+
+The repeated runs and the control of Section~\ref{sec:curve-seeds} give a similar picture, with
+one exception. Their label-aware F1 is 0.1304, 0.1325 and 0.1336 for the three repeats of the
+150-correction run, 0.1284 and 0.1570 for the two repeats of the 300-correction run, and 0.1246
+for the replay-only control, against 0.1311 for v1. The repeat v11 is significantly better than
+v1 in label-aware per-study F1 ($+0.030$, $p = 0.002$), and its aggregate label-aware F1 is the
+highest of all runs. The other four repeats and the control are not
+significantly different from v1 ($p$ between 0.05 and 0.19). As one run of seven, v11 shows what
+this training can produce, not what it produces reliably.
 
 \section{Automated report-generation experiment (exploratory, non-clinical)}
 \label{sec:report-check}

@@ -133,14 +133,23 @@ together for the model used in this work.
 The vision encoder turns the image into a set of feature vectors. In current models it
 is usually a Vision Transformer trained with image-text pretraining
 (Section~\ref{sec:bg-clip}). In Gemma~3, the encoder is a 400M-parameter SigLIP variant
-that takes square images resized to 896$\times$896 pixels~\cite{gemma2025gemma3}.
+that takes square images resized to 896$\times$896 pixels~\cite{gemma2025gemma3}. The
+image is cut into patches of 14$\times$14 pixels, which gives a grid of 64$\times$64, or
+4096, patches. Each patch becomes one feature vector. Because the encoder is a
+transformer, every vector is computed with attention to all the other patches, so a
+vector over the aortic arch also carries information about the mediastinum and the heart
+around it.
 
 \subsection{Connector and image tokens}
 \label{sec:bg-connector}
 
 The features from the encoder do not live in the same space as the word embeddings of
 the language model, so a connector maps them across. Gemma~3 condenses the vision
-embeddings into a fixed set of 256 vectors~\cite{gemma2025gemma3}. These vectors are
+embeddings into a fixed set of 256 vectors~\cite{gemma2025gemma3}: the 64$\times$64 grid
+of patch vectors is average-pooled over blocks of 4$\times$4 patches into a 16$\times$16
+grid, and a linear projection maps each pooled vector to the size of the word embeddings.
+Each of the 256 vectors therefore summarises a region of about 56$\times$56 pixels of the
+resized image. These vectors are
 placed in the input sequence next to the text tokens and are treated by the language
 model in the same way as words. They are sometimes called soft tokens, because they do
 not correspond to any entry in the vocabulary. During fine-tuning the model is not asked
@@ -225,14 +234,22 @@ one base model can be used with different adapters, and a new version of the mod
 just a new set of adapter weights.
 
 The adapter has to be attached to particular layers. CURE's adapter uses rank $r=16$,
-$\alpha=32$ and a dropout of 0.05, and is attached to the attention projections
-(query, key, value and output), the feed-forward projections of the language model, and
-layers of the vision encoder. It also trains full copies of two layers: the token
-embedding and the output layer that maps back to the vocabulary. These two layers are
-large, so they account for most of the 1.38 billion trainable parameters when CURE is
-trained further (Section~\ref{sec:training}), and they are the reason why CURE's adapter
-is a few gigabytes rather than a few megabytes. It is still much smaller than the base
-model, and only one copy of the base model is needed for any number of versions.
+$\alpha=32$ and a dropout of 0.05. Its LoRA matrices sit on every layer of both networks:
+on the attention projections (query, key, value and output) and the three feed-forward
+projections of all 34 layers of the language model, and on the attention and feed-forward
+projections of all 27 layers of the vision encoder. Only the connector between the two is
+left unadapted. These LoRA matrices are small, about 38.5 million parameters in total
+(29.8 million in the language model and 8.7 million in the vision encoder).
+
+The adapter also trains full copies of two layers: the token embedding, which turns each
+token into a vector, and the output layer, which turns the last vector back into a score for
+every token of the vocabulary. With a vocabulary of 262,208 tokens and vectors of size 2560,
+each of the two holds 671 million parameters. Together they account for 97\% of the
+1,381,002,752 trainable parameters when CURE is trained further (Section~\ref{sec:training}),
+and they are the reason why CURE's adapter takes about 2.8\,GB rather than a few megabytes.
+It is still about a third of the size of the base model, and only one copy of the base model
+is needed for any number of versions: each new version adds one adapter file of the same
+size, and the number of layers and parameters used at inference never changes.
 
 \subsection{Continual updates: catastrophic forgetting and replay}
 \label{sec:bg-forgetting}
@@ -359,6 +376,20 @@ because the corrected report can be written in the model's own output format
 text does not allow this: a reviewer can rewrite a sentence, but the correction is not
 tied to a region of the image.
 
+Using people to correct or label model outputs has been studied widely as human-in-the-loop
+and active learning. Budd et al.\ review this work for medical image
+analysis~\cite{budd2021hitl}, and Mosqueira-Rey et al.\ for machine learning in
+general~\cite{mosqueirarey2023hitl}. Continual learning adds the risk that an updated model
+forgets earlier cases; it has been studied for chest X-ray classification, where a model
+adapted to a new dataset was compared under several strategies against
+forgetting~\cite{lenga2020continual}, and is surveyed more broadly by Wang et
+al.~\cite{wang2024continual}. Gating updates on fixed tests is also how regulators approach
+medical AI that changes after release: the guidance of the U.S.\ Food and Drug Administration on
+predetermined change control plans asks manufacturers to describe in advance how a modified
+model will be validated before it is put into use~\cite{fda2024pccp}. In machine learning
+engineering the same idea appears as a list of tests that a model and its pipeline should pass
+before production~\cite{breck2017mltest}.
+
 Using corrections to update a model in use raises the problems described in
 Section~\ref{sec:bg-forgetting}. The model may forget, and a new version may make new
 mistakes even if it is better on average. In software engineering the equivalent risk is
@@ -403,6 +434,11 @@ without one are false negatives (FN). From these counts:
   F_1 = \frac{2 \cdot \mathrm{precision} \cdot \mathrm{recall}}
              {\mathrm{precision} + \mathrm{recall}}.
 \end{equation}
+Matching is class-agnostic: a predicted box is matched by position only, whatever finding name
+it carries. The box metrics therefore measure localisation, and the naming of findings is
+measured separately by keyword F1. A label-aware variant, in which a match also requires the
+finding names to agree, is reported in Section~\ref{sec:label-aware}.
+
 The hallucination rate is defined as $1 - \mathrm{precision}$, the share of predicted boxes
 that match no ground-truth box. The mean IoU is computed over matched pairs. Results can
 be aggregated in two ways: micro-averaged, by pooling the counts of all images, or

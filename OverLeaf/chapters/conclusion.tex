@@ -33,28 +33,42 @@ trained on the dataset used to compare them, a result means little until it has 
 the held-out split.
 
 \paragraph{RQ2: Can gated continual training on corrections improve CURE?}
-Yes, within the limits of the oracle. All three trained versions passed the adoption gate. The
-versions trained on 150 and 300 corrections improved the per-study F1@0.5 over v1 by about
-$+0.03$ ($p = 0.008$ and $p = 0.003$), a result that holds after a correction for multiple
-comparisons. Every version had a higher precision and a lower hallucination rate than v1. The
-comparison with MAIRA-2 also changed: after 150 corrections the per-study difference in F1@0.5
-was $+0.001$, with a confidence interval from $-0.027$ to $+0.028$ ($p = 0.997$), so CURE was no
-longer significantly different from MAIRA-2 in detection. This is not the same as matching it.
-The aggregate F1 of the best version (0.2321) remains below that of MAIRA-2, which means the
-pre-registered goal of closing the gap was reached only in part, with about 60\% of the aggregate
-gap closed. In addition, MAIRA-2 remained significantly better at naming findings. The
-corrections changed where CURE places its boxes more than what it calls the findings.
+Not reliably, as far as box F1 is concerned. In the first runs the answer seemed to be yes. The
+three trained versions passed the adoption gate, the versions trained on 150 and 300 corrections
+improved the per-study F1@0.5 over v1 by about $+0.03$ ($p = 0.008$ and $p = 0.003$), and after
+150 corrections the per-study difference from MAIRA-2 was $+0.001$, with a confidence interval
+from $-0.027$ to $+0.028$ ($p = 0.997$), so CURE was no longer significantly different from
+MAIRA-2 in detection. Five repeats of these two runs on the same data and a control without
+corrections changed this answer (Section~\ref{sec:curve-seeds}). The seven runs with 150 or 300
+corrections have a mean aggregate F1 of $0.2221 \pm 0.0107$, which is the F1 of v1 (0.2226), and
+single runs lie between 0.2071 and 0.2338. The per-study gain in F1 over v1 is positive in all
+seven runs but significant in only three, and after a correction for the ten comparisons with v1
+only that of the first 300-correction run remains. The gate rejected two of the five repeats.
+The control, trained on replay examples alone for as many steps as the 150-correction runs,
+reached the same per-study gains in F1, mean IoU and keyword F1, so these gains cannot be
+attributed to the corrections. The goal set before the experiment, to close the gap in F1
+between CURE and MAIRA-2, was not reached: on average the corrections closed no part of it.
+
+What the corrections changed in a way that repeated was the behaviour of the model. Every run
+drew fewer boxes than v1, and precision was higher and the hallucination rate lower in five of
+the seven runs (a mean precision of 0.263 against 0.246), where the control went the other way
+(0.224). Recall fell by a similar amount, so F1 did not move. In naming findings, MAIRA-2 stayed
+significantly ahead of the three versions of the learning curve.
 
 \paragraph{RQ3: How does the effect depend on the number of corrections?}
-The effect is not simply ``more is better''. With 50 corrections the model became more cautious:
-it drew far fewer boxes, its hallucination rate fell the most, and its recall dropped, so its F1
-did not improve. Most of the gain in F1 appeared at 150 corrections, and doubling the number to
-300 added nothing further. This pattern follows from the corrections themselves, in which the most
-common edit was the deletion of a box: 40\% of CURE's predicted boxes on the validation split had
-no ground-truth match. The thesis also found a cost that grows with the number of corrections. A
-minority of reports fell into repetition loops, from 1 report out of 604 with 50 corrections to 16
-with 150 and 64 with 300. These loops caused the drop in aggregate keyword F1; when exact repeats
-were removed, every trained version named findings better than v1.
+The runs do not show that box F1 depends on the number of corrections. The first curve suggested
+that most of the gain appeared at 150 corrections and that 300 added nothing further, but the
+variation between runs on the same data (a standard deviation of 0.009 in F1 at 150 corrections
+and 0.015 at 300) is larger than any difference between the points of that curve. Two things did
+follow the number of corrections. With 50 corrections, in the one run that was made, the model
+became more cautious: it drew far fewer boxes, its hallucination rate fell and its recall
+dropped. This agrees with the corrections themselves, in which the most common edit was the
+deletion of a box: 40\% of CURE's predicted boxes on the validation split had no ground-truth
+match. The second is a cost. A minority of reports fell into repetition loops, 1 report out of
+604 with 50 corrections, between 16 and 29 with 150, and between 64 and 82 with 300, while the
+control without corrections had none. These loops caused the drop in aggregate keyword F1; when
+exact repeats were removed, every trained version named findings better than v1, and so did the
+control.
 
 \paragraph{RQ4: Does the narrative report stay within the findings it was given?}
 In the exploratory automated check, a language-model judge labelled 2 of 70 clinical statements
@@ -63,14 +77,17 @@ wording. Every report ended with the required disclaimer. This is an automated c
 between model outputs and says nothing about clinical correctness.
 
 \paragraph{Overall.}
-The main contribution of the thesis is a working loop rather than a single number. Corrections can
-be captured in the model's own output format, turned into new versions of an open model on one
-workstation-class GPU, and admitted only after a measured test on held-out data. In this setting the
-loop produced a consistent and statistically supported improvement in precision and per-study
-detection, and brought CURE to the point where it is no longer significantly different from MAIRA-2
-in detection. The work also showed how easily such results can be distorted: by leakage between
-training and evaluation data, by dropping the hardest cases of one model, by a small change in the
-format of the training targets, or by pooling metrics over a few outputs that misbehave.
+The main contribution of the thesis is a working loop and a tested way of evaluating it, rather
+than an improved model. Corrections can be captured in the model's own output format, turned into
+new versions of an open model on one workstation-class GPU, and admitted only after a measured
+test on held-out data. In this setting the loop did not produce a reliable improvement in
+detection: the improvement of the first runs was within the variation between training runs, and
+training without corrections matched it. The gate did what it was built for and rejected three
+of the ten trained versions it was shown, but it could not see the repetition loops. The work
+also showed how easily such results can be distorted: by leakage between training and evaluation
+data, by dropping the hardest cases of one model, by a small change in the format of the training
+targets, by pooling metrics over a few outputs that misbehave, or by reporting a single training
+run.
 
 \section{Limitations}
 \label{sec:limitations}
@@ -89,21 +106,33 @@ rewards, rather than better recognition of findings.
 \subsection{Training protocol}
 \label{sec:limit-training}
 
-Each point of the learning curve is a single training run with one random seed, so the variation
-between runs is not known. Only one learning rate and one epoch were used, and no search over these
-settings was made, in line with the decision taken before the experiment to report the first clean
-run rather than tune it. The curve has three points, and its upper end is limited by the 308
-corrections that the validation split can supply. A fourth version trained on all 308 corrections
-was run and gated but is not reported, as explained in Section~\ref{sec:training-config}.
+The runs with 150 and 300 corrections were repeated, four and three times in total, and v5 gives
+one more indirect repeat (Sections~\ref{sec:curve-repeat} and~\ref{sec:curve-seeds}). The run
+with 50 corrections was made once. Three or four runs give only a rough estimate of the variation
+between runs, and the repeats varied only the order of the examples and the dropout: the choice
+of corrections and of replay examples was the same in all of them, so the variation that comes
+from this choice was not measured. The dropout was not seeded in the first runs, so they cannot
+be reproduced exactly. The control was run once, with the 600 steps of the 150-correction runs;
+no control with 1,200 steps was made. The repeats and the control were decided after the first
+results had been examined and were made on a second machine. The scoring on that machine was
+checked against stored reports, but training could not be checked in the same way.
+
+Only one learning rate and one epoch were used, and no search over these settings was made, in
+line with the decision taken before the experiment to report the first clean run rather than tune
+it. The curve has three points, and its upper end is limited by the 308 corrections that the
+validation split can supply. The gate and the reported results also share the same test studies,
+and the pilot that fixed the training format used 20 of them
+(Sections~\ref{sec:gate-tolerances} and~\ref{sec:pilot}).
 
 Every version was trained from v1. This isolates the effect of the number of corrections, but it is
 not how a correction loop would run in practice, where each new version would continue from the
 last. Forgetting over several successive rounds of training was therefore not measured.
 
-Finally, the adoption gate checks only box metrics. Version v4 passed the gate even though 64 of its
-604 reports contained repetition loops, because the gate does not look at the text or the length of
-the reports. A gate is only as good as what it measures, and this one did not measure everything that
-matters for a report.
+Finally, the adoption gate checks only box metrics. Versions v4 and v11 passed the gate even
+though 64 and 70 of their 604 reports contained repetition loops, because the gate does not look
+at the text or the length of the reports. Its tolerances are also smaller than the variation
+between runs, so its verdict on a single run depends partly on chance. A gate is only as good as
+what it measures, and this one did not measure everything that matters for a report.
 
 \subsection{Dataset and metrics}
 \label{sec:limit-data}
@@ -114,8 +143,11 @@ data, and they may not hold on other datasets. Only the frontal image of each st
 MAIRA-2 can also use a lateral view, a prior study and clinical information, so the comparison does not
 show MAIRA-2 at its full capability.
 
-The metrics have their own limits. The mAP-like score is a surrogate, because neither model gives a
-confidence for its boxes. Keyword F1 depends on text matching against the ground-truth labels and, as
+The metrics have their own limits. The box metrics are class-agnostic, so a box placed on an
+annotated region counts as correct even if it names a different finding; the label-aware variant in
+Section~\ref{sec:label-aware} shows that about 40\% of the correct boxes of each model are of this
+kind, and that under it the gains of v3 and v4 over v1 are no longer significant. The mAP-like score
+is a surrogate, because neither model gives a confidence for its boxes. Keyword F1 depends on text matching against the ground-truth labels and, as
 Section~\ref{sec:curve-keywords} showed, is very sensitive to repeated sentences. IoU is a harsh
 measure for diffuse findings, whose boxes can differ greatly in size while describing the same thing.
 Lastly, 604 studies limit the precision of the comparison: the confidence interval of about $\pm0.03$ on
@@ -140,7 +172,7 @@ Several directions follow directly from the results and the limitations.
 \begin{itemize}
   \item \textbf{Real box corrections.} The review application already exports corrections in the same
         format as the oracle. Collecting corrections of boxes and finding names from real reviewers
-        would show how far the results fall below the oracle's upper bound and how much reviewer
+        would show whether they behave differently from oracle corrections and how much reviewer
         disagreement matters.
   \item \textbf{Successive rounds of training.} Training each version from the previous one, over
         several rounds, would show whether replay is enough to prevent forgetting when the model is
@@ -148,18 +180,24 @@ Several directions follow directly from the results and the limitations.
   \item \textbf{A broader adoption gate.} The gate should also check the generated text: the rate of
         repeated sentences, the length of the reports and the time per study, and the cases that the
         previous version handled correctly but the new one does not, which has been studied as a goal
-        of its own in model updates~\cite{yan2021pct}.
+        of its own in model updates~\cite{yan2021pct}. Its tolerances should be set from the
+        measured variation between training runs.
   \item \textbf{Preventing repetition.} The repetition loops could be addressed during generation, for
         example with a penalty on repeated text, or after it, by removing repeated sentences. Their
         cause in the training data should also be investigated.
-  \item \textbf{More runs and more data.} Several seeds for every point of the learning curve, a
-        larger pool of corrections and evaluation on datasets not used to train either model would make
-        the conclusions more general.
+  \item \textbf{More runs and more data.} More repeats of every point of the learning curve,
+        including the run with 50 corrections, a replay-only control with the same number of steps
+        for each point, a larger pool of corrections and evaluation on datasets not used to train
+        either model would make the conclusions more general.
+  \item \textbf{Less variation between runs.} Training with seeded dropout, a lower learning rate
+        or the average of several runs could reduce the variation between runs, which at present is
+        larger than the effect being measured.
   \item \textbf{Confidence scores for boxes.} If the model gave a confidence for each box, standard
         average precision could be computed and the operating point between precision and recall could
         be chosen explicitly instead of being set by the training data.
 \end{itemize}
 
-The broader conclusion is that improving a deployed model with corrections is possible, but only if
-every change is measured honestly: on held-out data, on all cases, with paired statistics, and with a
-gate that checks everything that matters about the output.
+The broader conclusion is that an improvement of a deployed model through corrections has to be
+shown and cannot be assumed. Every change must be measured on held-out data, on all cases, with
+paired statistics, with repeated training runs and a control, and with a gate that checks
+everything that matters about the output.
