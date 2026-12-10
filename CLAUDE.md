@@ -279,6 +279,17 @@ Mean ± SD: 150 corrections 0.2205 ± 0.0086 (4 runs), 300 corrections
   v10, v11.
 - Timings on the second box: training 0.94 s/step; gates 35–60 min.
 
+**Post-hoc (2026-12-09): voting over runs does improve detection.** Boxes of
+the seven correction runs, grouped at IoU ≥ 0.5, kept if ≥ 4 of 7 runs agree,
+mean box: F1 0.2640, precision 0.419 (v1 0.2226 / 0.246), per-study +0.037
+vs v1 (p=0.003), vs MAIRA-2 +0.006 (p=0.664, n.s.). All 21 five-run and 33/35
+three-run subsets are significantly above v1. Not due to corrections (v1+v2+v5+v8
+gives 0.2726); designed after seeing results; costs one inference per run.
+Weight averaging (one model) is untested. Scripts and output:
+`cxr_gui/outputs/cl_oracle_run_2026-09-17/ensemble_posthoc/`; thesis 4.4.5
+paragraph "Combining runs (post-hoc)", RQ2 and future work. A validation-fitted
+filter (drop weak finding types, rescale boxes) did **not** help (0.2200, 0.2248).
+
 ## Where we are (2026-09-17) — the loop has been run end to end
 
 **For the whole project in one document — data, system, methods, every result,

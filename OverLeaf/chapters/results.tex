@@ -596,6 +596,40 @@ ones. Training itself cannot be checked in this way. The five repeats do not poi
 of the machine: four of them score below the reported run on the same data and one above it, and
 both the lowest and the highest F1 of all runs were obtained on the second machine.
 
+\paragraph{Combining runs (post-hoc).} The variation between runs can also be put to use. The runs
+disagree mostly about boxes that are wrong, so a box that most runs draw in the same place is more
+likely to be correct. This was tested on the stored outputs, without new inference. For each study,
+the boxes of the seven runs with 150 or 300 corrections were grouped when they overlapped with an
+IoU of at least 0.5 (at most one box per run in a group). A group was kept if at least four of the
+seven runs contained it, and its box was the mean of the boxes in the group. This majority rule was
+fixed before it was scored. The combined output reaches an aggregate F1@0.5 of 0.2640 against
+0.2226 for v1, with a precision of 0.419 against 0.246 and a recall of 0.193 against 0.203. Its
+per-study F1 is significantly higher than that of v1 ($+0.037$, 95\% CI $+0.014$ to $+0.059$,
+$p = 0.003$). Its aggregate F1 is above that of MAIRA-2 (0.2379), but the per-study difference from
+MAIRA-2 is not significant ($+0.006$, $p = 0.664$).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig_ensemble.pdf}
+  \caption{Post-hoc combination of runs on the 604 test studies: F1@0.5 (left) and precision at
+           IoU $\ge$ 0.5 (right) of the seven single runs with 150 or 300 corrections (open
+           circles) and of majority votes over their boxes (filled circles): every subset of
+           three runs with two votes, every subset of five with three, and all seven with four.
+           Black bars are group means; the dotted line is v1 and the dashed line MAIRA-2.}
+  \label{fig:ensemble}
+\end{figure}
+
+The gain does not depend on a favourable choice of runs. Majority voting over every subset of three
+of the seven runs (35 subsets) gives an F1 of $0.256 \pm 0.008$, and over every subset of five (21
+subsets) $0.264 \pm 0.007$ (Figure~\ref{fig:ensemble}). The lowest of these 56 values (0.2403) is above the highest single run
+(0.2338), and the per-study gain over v1 is significant in 33 of the 35 and in all 21 combinations;
+none of them differs significantly from MAIRA-2 per study. Three limits apply. The gain comes from
+combining runs and not from the corrections: four runs that include v1 and the control (v1, v2, v5
+and v8), with a box kept when at least two of them agree, reach 0.2726. The method was designed
+after the results above had been seen and was evaluated on the same test studies, so it is a
+post-hoc result. And it multiplies the inference time by the number of runs. Averaging the adapter
+weights of several runs into a single model would avoid this cost, but was not tested.
+
 \section{Statistical significance analysis}
 \label{sec:significance}
 

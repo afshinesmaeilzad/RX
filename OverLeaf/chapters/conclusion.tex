@@ -55,6 +55,14 @@ the seven runs (a mean precision of 0.263 against 0.246), where the control went
 (0.224). Recall fell by a similar amount, so F1 did not move. In naming findings, MAIRA-2 stayed
 significantly ahead of the three versions of the learning curve.
 
+What did improve detection was combining the runs. In a post-hoc test on the stored outputs,
+keeping only the boxes that at least four of the seven correction runs drew in the same place
+raised the aggregate F1@0.5 from 0.223 to 0.264 and the precision from 0.246 to 0.419, and the
+per-study gain over v1 was significant in every combination of five runs
+(Section~\ref{sec:curve-seeds}). This gain comes from the variation between runs and not from the
+corrections, it costs one inference per run, and its per-study difference from MAIRA-2 is not
+significant.
+
 \paragraph{RQ3: How does the effect depend on the number of corrections?}
 The runs do not show that box F1 depends on the number of corrections. The first curve suggested
 that most of the gain appeared at 150 corrections and that 300 added nothing further, but the
@@ -189,9 +197,13 @@ Several directions follow directly from the results and the limitations.
         including the run with 50 corrections, a replay-only control with the same number of steps
         for each point, a larger pool of corrections and evaluation on datasets not used to train
         either model would make the conclusions more general.
-  \item \textbf{Less variation between runs.} Training with seeded dropout, a lower learning rate
-        or the average of several runs could reduce the variation between runs, which at present is
-        larger than the effect being measured.
+  \item \textbf{Less variation between runs.} Training with seeded dropout or a lower learning rate
+        could reduce the variation between runs, which at present is larger than the effect being
+        measured.
+  \item \textbf{Averaging the weights of several runs.} Voting over the boxes of several runs
+        improved detection but multiplies the inference time. Averaging the adapter weights of the
+        same runs into one model would cost a single inference; whether it keeps the gain of voting
+        has to be tested.
   \item \textbf{Confidence scores for boxes.} If the model gave a confidence for each box, standard
         average precision could be computed and the operating point between precision and recall could
         be chosen explicitly instead of being set by the training data.

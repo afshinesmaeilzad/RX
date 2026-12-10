@@ -114,6 +114,10 @@ Chapter~\ref{ch:results}.
       \path{RUN/logs/revision_2026-12-07/}
       & \path{rxapi/evaluation.py}, \path{scripts/seed_summary.py},
       \path{scripts/compare_versions.py}, \path{scripts/rescore_variants.py} (benchmark) \\
+    Figure~\ref{fig:ensemble} and combining runs in Section~\ref{sec:curve-seeds}
+      & predictions in \path{RUN/rxvar/evals/v3.json} to \path{v11.json}; results in
+      \path{RUN/ensemble_posthoc/results.txt} and \path{ensembles.json}
+      & \path{RUN/ensemble_posthoc/ensemble.py}, \path{collect_ensembles.py}; figure by \path{thesis/scripts/fig_ensemble.py} (application); post-hoc \\
     Table~\ref{tab:report-check} and the examples of Section~\ref{sec:report-examples}
       & \path{outputs/report_eval/reports.jsonl}, \path{outputs/report_eval/summary.md}
       & \path{scripts/eval_reports.py} (application) \\
